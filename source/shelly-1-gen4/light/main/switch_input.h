@@ -22,13 +22,15 @@
 
 // Initialize the wall switch input (GPIO10 on Shelly 1 Gen4).
 //
-// Configures GPIO10 as an interrupt-driven input. On any edge (rising
-// or falling), debounces for 50ms and then toggles the Matter OnOff
-// attribute on the light endpoint.
+// Configures GPIO10 as an interrupt-driven input for a latching wall
+// switch. Each edge starts a short polling debounce, and the Matter OnOff
+// attribute on the light endpoint toggles once the input has held its new
+// level for about 50ms. Flips before Matter has started are ignored.
 //
 // This implements the "Toggle" behavior expected when wiring a standard
 // wall switch to the SW terminal — every flip of the switch toggles the
-// relay state, regardless of switch position.
+// relay state, regardless of switch position. A momentary push button
+// would toggle twice per push; use the light-momentary variant for those.
 //
 // HARDWARE NOTE: The Shelly 1 Gen4 PCB has an external pull resistor
 // on GPIO10. Do not enable the internal pullup or pulldown — internal

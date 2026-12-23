@@ -23,25 +23,36 @@
 
 // Initialize the thermal monitor.
 //
-// Configures the ESP32-C6 internal temperature sensor and spawns a
-// background task that polls the temperature every 2 seconds. Readings
-// are published to the Matter Temperature Sensor endpoint. If the
-// board temperature exceeds 75°C sustained for 10 seconds, the thermal
-// monitor will:
-//   1. Drive the relay off (via relay_set(false))
-//   2. Update the Matter OnOff attribute to reflect the off state
-//   3. Set the thermal fault flag, blocking further relay-on commands
-//      until temperature returns to a safe range.
+// Configures the ESP32-C6 internal temperature sensor, takes a first
+// reading, and spawns a background task that polls the temperature every
+// 2 seconds. Readings are published to the Matter Temperature Sensor
+// endpoint.
 //
-// The thermal fault flag automatically clears when temperature drops
-// back below 75°C (no manual reset needed).
+// There are two faults:
+//   - Overtemp: the board exceeds 75°C sustained for 10 seconds. Clears
+//     when the temperature drops below 65°C.
+//   - Sensor: the temperature cannot be read, because the sensor or the
+//     task did not start or 3 readings in a row failed. Clears on the next
+//     good reading. Also active from boot until the first good reading.
 //
-// Returns ESP_OK on success, error code on failure.
+// On either fault, the thermal monitor will:
+//   1. Set the thermal fault flag, blocking further relay-on commands
+//      until the fault clears (no manual reset needed).
+//   2. Drive the relay off (via relay_set(false)).
+//   3. Show the fault pattern on the status LED.
+//   4. Update the Matter OnOff attribute to reflect the off state.
+//
+// Steps 1 to 3 do not depend on the Matter stack. When the fault clears,
+// the light stays off until it is next turned on.
+//
+// Must be called after status_led_init() and relay_init().
+//
+// Returns ESP_OK on success. On an error, the relay is locked off until
+// the next boot.
 esp_err_t thermal_init(void);
 
-// Returns true if the thermal monitor has tripped and is currently
-// blocking relay activation. Used by relay control code to refuse
-// turn-on requests while overtemp.
+// Returns true while either thermal fault is active. Used by relay control
+// code to refuse turn-on requests.
 //
 // Safe to call from any task.
 bool thermal_is_faulted(void);

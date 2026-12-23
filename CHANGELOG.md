@@ -30,6 +30,31 @@ Web UI install, Matter OTA updates, and a stock-aligned partition layout, the sa
 
 ## Shelly 1 Gen4 Light
 
+### [Unreleased]
+
+Safety, input and recovery fixes, the same as on the Light Momentary variant.
+
+#### Added
+- OTA rollback. If a new image resets within its first 30 seconds, the bootloader goes back to the previous one. That includes losing power in that time. It needs the bootloader from this release, which only a UART or web UI install writes; a device updated through Matter OTA works as before, without the rollback.
+- Fault pattern on the status LED, 100ms on and 100ms off, while thermal protection holds the relay off.
+
+#### Changed
+- Wall switch input (GPIO10). A flip counts once the input has held its new level for about 50ms. Before, any electrical edge toggled the light 50ms later, without checking that the switch had moved.
+- Thermal lockout clears below 65°C instead of 75°C, and a temperature hovering around 75°C now trips.
+- The relay stays off while the temperature cannot be read.
+- After the last fabric is removed, the device can be paired over Bluetooth as well as over its old Thread network for 5 minutes. The LED turns off when that window closes.
+- The temperature sensor declares a range of -40 to 125°C instead of 20 to 100°C.
+- The CHIP UART shell is disabled.
+
+#### Fixed
+- Short noise pulses on the switch wiring toggled the light, and contacts that bounced for longer than 50ms could toggle it more than once.
+- Factory reset needed a 1.5 second hold instead of the documented 10 seconds.
+- The thermal cutoff could be held up by a stalled Matter stack. It no longer depends on Matter, and the chip resets if the thermal monitor stops running.
+- Pressing the button or flipping the switch while the device was starting could crash it.
+- The LED kept blinking after an Identify effect.
+- An energized relay stayed on through a software restart until the firmware was running again. This still applies after a crash.
+- The device rebooted forever if its NVS storage could not be used. The storage is now erased, and the device has to be paired again.
+
 ### [1.2.1] - 2026-05-23
 
 Module refactor, safety contract, and earlier init. No user-visible behavior change.

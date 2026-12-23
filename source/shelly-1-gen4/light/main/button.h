@@ -28,7 +28,8 @@ typedef void *shelly_button_handle_t;
 // toggles the OnOff attribute on the light endpoint.
 //
 // The returned handle can be passed to app_reset_button_register() to
-// also wire factory-reset behavior to the same physical button.
+// also wire factory-reset behavior to the same physical button: hold for
+// 10 seconds, then release.
 //
 // Returns a button handle on success, NULL on failure.
 shelly_button_handle_t button_init(void);
