@@ -17,22 +17,15 @@
 // switch_input.cpp
 
 #include "switch_input.h"
+#include "app_priv.h"
 
 #include <esp_log.h>
-#include <esp_matter.h>
 #include <driver/gpio.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
 
-using namespace chip::app::Clusters;
-using namespace esp_matter;
-
 static const char *TAG = "switch_input";
-
-// Defined in app_main.cpp. Used to know which Matter endpoint's OnOff
-// attribute to toggle when the switch input fires.
-extern uint16_t light_endpoint_id;
 
 // Shelly 1 Gen4 wall switch input.
 //
@@ -41,7 +34,6 @@ extern uint16_t light_endpoint_id;
 // Enabling either internal pull will fight the external circuit and
 // prevent the ISR from firing. Do not "fix" this by adding a pull.
 #define SWITCH_INPUT_GPIO   GPIO_NUM_10
-#define DEBOUNCE_MS         50
 #define QUEUE_DEPTH         10
 #define TASK_STACK_SIZE     4096
 #define TASK_PRIORITY       10
@@ -56,14 +48,21 @@ extern uint16_t light_endpoint_id;
 // cannot say whether it was a press or a release. Each edge instead
 // starts a polling pass that tracks the debounced level.
 //
-// A level change is accepted after CONFIRM_SAMPLES consecutive samples
-// agree, which rejects single-sample contact bounce but still catches a
-// quick tap. Polling stops once the input has held one level for a full
-// debounce window. MAX_POLL_SAMPLES caps a pass so a noisy input cannot
-// keep the task polling forever; any later edge starts a new pass.
+// A level change is accepted once enough consecutive samples agree. One
+// sample at the old level starts the count again.
+//   - Press: PRESS_SAMPLES. Pulses up to 20ms are always rejected as noise
+//     and pushes of more than 30ms always count.
+//   - Release: RELEASE_SAMPLES, about 50ms. Longer, because the next press
+//     is only accepted after it, and contacts that bounce as they open
+//     would otherwise count as a second push.
+//
+// Polling stops once the input has held one level for STABLE_SAMPLES.
+// MAX_POLL_SAMPLES caps a pass so a noisy input cannot keep the task
+// polling forever; any later edge starts a new pass.
 #define SAMPLE_MS               10
-#define CONFIRM_SAMPLES         2
-#define STABLE_SAMPLES          (DEBOUNCE_MS / SAMPLE_MS)
+#define PRESS_SAMPLES           3
+#define RELEASE_SAMPLES         5
+#define STABLE_SAMPLES          5
 #define MAX_POLL_SAMPLES        (2000 / SAMPLE_MS)
 
 // At least one tick, whatever CONFIG_FREERTOS_HZ is set to.
@@ -83,22 +82,7 @@ static void IRAM_ATTR switch_input_isr(void *arg)
     xQueueSendFromISR(switch_evt_queue, &gpio_num, nullptr);
 }
 
-// Toggle the Matter OnOff attribute. The attribute update triggers the
-// standard callback path which drives the relay via relay_set().
-static void toggle_light(void)
-{
-    uint16_t endpoint_id = light_endpoint_id;
-    uint32_t cluster_id = OnOff::Id;
-    uint32_t attribute_id = OnOff::Attributes::OnOff::Id;
-
-    attribute_t *attribute = attribute::get(endpoint_id, cluster_id, attribute_id);
-    esp_matter_attr_val_t val = esp_matter_invalid(nullptr);
-    attribute::get_val(attribute, &val);
-    val.val.b = !val.val.b;
-    attribute::update(endpoint_id, cluster_id, attribute_id, &val);
-}
-
-// Run one debounce pass after an edge. Toggles the relay once for each
+// Run one debounce pass after an edge. Toggles the light once for each
 // confirmed released-to-pressed transition, and ignores releases.
 static void poll_pass(void)
 {
@@ -124,15 +108,17 @@ static void poll_pass(void)
         }
 
         stable = 0;
-        if (++differing < CONFIRM_SAMPLES) {
+        int needed = (state == SWITCH_PRESSED_LEVEL) ? RELEASE_SAMPLES : PRESS_SAMPLES;
+        if (++differing < needed) {
             continue;
         }
 
         state = level;
         differing = 0;
         if (state == SWITCH_PRESSED_LEVEL) {
-            toggle_light();
-            ESP_LOGI(TAG, "Momentary press toggled relay");
+            // app_driver logs whether the light actually toggled.
+            ESP_LOGI(TAG, "Momentary press");
+            app_driver_light_toggle();
         } else {
             ESP_LOGD(TAG, "Momentary release ignored");
         }
@@ -163,7 +149,11 @@ esp_err_t switch_input_init(void)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_ANYEDGE,
     };
-    gpio_config(&switch_cfg);
+    esp_err_t err = gpio_config(&switch_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure switch GPIO: %s", esp_err_to_name(err));
+        return err;
+    }
 
     last_stable_level = gpio_get_level(SWITCH_INPUT_GPIO);
 
@@ -172,25 +162,40 @@ esp_err_t switch_input_init(void)
     // (otherwise events queue up with no consumer), so we create them
     // in this order.
     switch_evt_queue = xQueueCreate(QUEUE_DEPTH, sizeof(uint32_t));
-    xTaskCreate(switch_input_task, "switch_input", TASK_STACK_SIZE,
-                nullptr, TASK_PRIORITY, nullptr);
+    if (switch_evt_queue == nullptr) {
+        ESP_LOGE(TAG, "Failed to create switch queue");
+        return ESP_ERR_NO_MEM;
+    }
+    if (xTaskCreate(switch_input_task, "switch_input", TASK_STACK_SIZE,
+                    nullptr, TASK_PRIORITY, nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create switch task");
+        return ESP_ERR_NO_MEM;
+    }
 
     // Install the GPIO ISR service. ESP_ERR_INVALID_STATE means it was
     // already installed by another module (the Matter stack or
     // iot_button via button.cpp), which is fine — we share a single
     // ISR service across the whole app.
-    esp_err_t isr_err = gpio_install_isr_service(0);
-    if (isr_err != ESP_OK && isr_err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "Failed to install ISR service: %d", isr_err);
+    err = gpio_install_isr_service(0);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "Failed to install ISR service: %s", esp_err_to_name(err));
+        return err;
     }
 
-    esp_err_t handler_err = gpio_isr_handler_add(SWITCH_INPUT_GPIO,
-                                                  switch_input_isr, nullptr);
-    if (handler_err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to add switch ISR handler: %d", handler_err);
+    err = gpio_isr_handler_add(SWITCH_INPUT_GPIO, switch_input_isr, nullptr);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to add switch ISR handler: %s", esp_err_to_name(err));
+        return err;
     }
 
     ESP_LOGI(TAG, "Switch input initialized on GPIO%d (momentary, idle level %d)",
              SWITCH_INPUT_GPIO, last_stable_level);
+
+    // Run one pass now. An edge between reading the idle level and adding
+    // the handler raised no interrupt, and would leave last_stable_level
+    // wrong until the next one. Matter has not started, so a press seen
+    // here does not toggle the light.
+    uint32_t gpio_num = SWITCH_INPUT_GPIO;
+    xQueueSend(switch_evt_queue, &gpio_num, 0);
     return ESP_OK;
 }

@@ -23,11 +23,14 @@
 #include <esp_matter.h>
 #include <app_priv.h>
 #include <common_macros.h>
+#include <platform/PlatformManager.h>
 
 #include <relay.h>
 
 using namespace chip::app::Clusters;
 using namespace esp_matter;
+
+static const char *TAG = "app_driver";
 
 extern uint16_t light_endpoint_id;
 
@@ -47,12 +50,60 @@ esp_err_t app_driver_attribute_update(app_driver_handle_t driver_handle, uint16_
 
 esp_err_t app_driver_light_set_defaults(uint16_t endpoint_id)
 {
-    esp_err_t err = ESP_OK;
     esp_matter_attr_val_t val = esp_matter_invalid(NULL);
 
-    attribute_t *attribute = attribute::get(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id);
-    attribute::get_val(attribute, &val);
-    err = relay_set(val.val.b);
+    // Hold the lock throughout, so a toggle or a command cannot land
+    // between reading the attribute and setting the relay.
+    lock::ScopedChipStackLock lock(portMAX_DELAY);
 
+    attribute_t *attribute = attribute::get(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id);
+    esp_err_t err = attribute::get_val(attribute, &val);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = relay_set(val.val.b);
+    if (err != ESP_OK) {
+        // Refused by the thermal lockout. Report the light as off, since it is.
+        val.val.b = false;
+        attribute::update(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val);
+    }
     return err;
+}
+
+// Runs on the Matter task, which holds the stack lock, so no command can
+// change the state between the read and the update.
+static void light_toggle_work(intptr_t arg)
+{
+    esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+
+    attribute_t *attribute = attribute::get(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id);
+    esp_err_t err = attribute::get_val(attribute, &val);
+    if (err == ESP_OK) {
+        val.val.b = !val.val.b;
+        // Drives the relay through app_driver_attribute_update(). Fails,
+        // and leaves the attribute as it was, if the relay refuses.
+        err = attribute::update(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val);
+    }
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Light toggled %s", val.val.b ? "ON" : "OFF");
+    } else {
+        ESP_LOGW(TAG, "Light not toggled: %s", esp_err_to_name(err));
+    }
+}
+
+esp_err_t app_driver_light_toggle(void)
+{
+    // The inputs are live before Matter starts, and the data model cannot
+    // be updated until then.
+    if (!esp_matter::is_started()) {
+        ESP_LOGW(TAG, "Toggle ignored, Matter has not started yet");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (chip::DeviceLayer::PlatformMgr().ScheduleWork(light_toggle_work) != CHIP_NO_ERROR) {
+        ESP_LOGE(TAG, "Toggle dropped, Matter event queue is full");
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }

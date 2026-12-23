@@ -25,7 +25,8 @@
 // Configures GPIO10 as an interrupt-driven input for a momentary
 // (push-button) wall switch. Each edge starts a short polling debounce,
 // and the Matter OnOff attribute on the light endpoint toggles once on
-// each confirmed press. Releases are ignored.
+// each confirmed press. Releases are ignored, and so are presses before
+// Matter has started.
 //
 // This matches the stock Shelly "Momentary" input mode: every push
 // toggles the relay ON -> OFF or OFF -> ON. A latching rocker switch

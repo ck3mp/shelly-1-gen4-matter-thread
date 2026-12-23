@@ -51,6 +51,7 @@ esp_err_t app_driver_attribute_update(app_driver_handle_t driver_handle, uint16_
 // Set defaults for light driver
 //
 // Set the attribute drivers to their default values from the created data model.
+// If the relay refuses to turn on, the OnOff attribute is set to off to match.
 //
 // @param[in] endpoint_id Endpoint ID of the driver.
 //
@@ -58,6 +59,17 @@ esp_err_t app_driver_attribute_update(app_driver_handle_t driver_handle, uint16_
 // @return error in case of failure.
 
 esp_err_t app_driver_light_set_defaults(uint16_t endpoint_id);
+
+// Toggle the light
+//
+// Used by both physical inputs. Queues the toggle on the Matter task and returns
+// without waiting for it, so it is safe to call from any task, including the
+// esp_timer task. Ignored until Matter has started.
+//
+// @return ESP_OK if the toggle was queued. The thermal lockout can still refuse it.
+// @return error in case of failure.
+
+esp_err_t app_driver_light_toggle(void);
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
 #define ESP_OPENTHREAD_DEFAULT_RADIO_CONFIG()                                           \

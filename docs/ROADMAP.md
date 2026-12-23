@@ -16,7 +16,7 @@ This document tracks the current known limitations and the planned work. To prio
 ## Known limitations
 
 - Matter OTA updates are supported and documented in Home Assistant only. Because the firmware uses test credentials, the assumption is that no other major Matter ecosystem will serve OTA updates to it. Commissioning-preserving updates run through Home Assistant's Matter Server. See [Updating](UPDATING.md).
-- Thermal protection is validated on the Shelly 1 Mini Gen4. All firmware variants read the silicon die temperature and cut the relay above 75°C sustained for 10 seconds. The trip, the latch that blocks turn-on while hot, and the automatic recovery were tested on Shelly 1 Mini Gen4 hardware, and the trip logic is shared across all devices and variants.
+- Thermal protection is validated on the Shelly 1 Mini Gen4. All firmware variants read the silicon die temperature and cut the relay above 75°C sustained for 10 seconds. The trip, the latch that blocks turn-on while hot, and the automatic recovery were tested on Shelly 1 Mini Gen4 hardware, and the trip logic is shared across all devices and variants except Light Momentary. That variant, still in development, uses a revised version that has not been tested on hardware.
 
 ---
 
