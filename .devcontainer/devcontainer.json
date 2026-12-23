@@ -20,7 +20,6 @@
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/shelly-1-gen4-matter-thread,type=bind",
 
   "containerEnv": {
-    "SDKCONFIG_DEFAULTS": "sdkconfig.defaults.c6_thread_shelly",
     "NINJA_JOBS": "8"
   },
 

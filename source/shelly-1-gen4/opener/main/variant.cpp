@@ -18,9 +18,8 @@
 
 // variant.cpp
 //
-// What makes this the Opener variant. This file and app_priv.h are the only
-// ones in main/ that differ between variants of the same device, apart from
-// the name and version in CHIPProjectConfig.h. Keep the rest identical.
+// What makes this the Opener variant. app_priv.h holds its constants, and
+// source/common the code it shares with the other variants.
 //
 // A Matter On/Off Plug-in Unit (presents as a switch, not a light) whose relay
 // gives a momentary pulse, and a Contact Sensor for the door. The SW terminal

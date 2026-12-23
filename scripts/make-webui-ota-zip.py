@@ -56,7 +56,7 @@ MANIFEST_VER = "99.0.0"
 # bundled bootloader only when min_version is higher. Set above any stock
 # version.
 BOOT_MIN     = "99.0.0"
-# Must match the variant's partitions.csv.
+# Must match source/common/partitions.csv.
 PT_ADDR  = 0x10000
 NVS_SIZE = 0xC000
 FS_SIZE  = 0xE0000

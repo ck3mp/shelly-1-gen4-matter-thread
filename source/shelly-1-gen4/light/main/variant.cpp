@@ -18,9 +18,8 @@
 
 // variant.cpp
 //
-// What makes this the Light variant. This file and app_priv.h are the only
-// ones in main/ that differ between variants of the same device, apart from
-// the name and version in CHIPProjectConfig.h. Keep the rest identical.
+// What makes this the Light variant. app_priv.h holds its constants, and
+// source/common the code it shares with the other variants.
 //
 // A Matter On/Off Light with a latching relay. The SW terminal is for a
 // latching wall switch: every flip toggles the light. A momentary push

@@ -151,6 +151,7 @@ shelly-1-gen4-matter-thread/
 ├── docs/              Documentation and the images it references.
 ├── scripts/           Build scripts that package the release artifacts.
 └── source/
+    ├── common/               Code and build settings shared by every variant.
     ├── shelly-1-gen4/
     │   ├── light/            Matter On/Off Light, latching relay. Released.
     │   ├── light-momentary/  Matter On/Off Light, latching relay, SW input for momentary push buttons. In development.
@@ -162,7 +163,7 @@ shelly-1-gen4-matter-thread/
         └── light-switch/     Matter On/Off Light Switch, detached relay with the SW input bound to other Matter devices. Released.
 ```
 
-Each variant directory under `source/` is a self-contained ESP-IDF project. See [Building from Source](docs/BUILDING.md) for what each variant does and how to build it.
+Each variant directory under `source/` is an ESP-IDF project of its own, built together with the shared code in `source/common/`. See [Building from Source](docs/BUILDING.md) for what each variant does and how to build it.
 
 ---
 

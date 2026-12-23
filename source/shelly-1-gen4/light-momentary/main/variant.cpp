@@ -18,9 +18,8 @@
 
 // variant.cpp
 //
-// What makes this the Light Momentary variant. This file and app_priv.h are the only
-// ones in main/ that differ between variants of the same device, apart from
-// the name and version in CHIPProjectConfig.h. Keep the rest identical.
+// What makes this the Light Momentary variant. app_priv.h holds its constants, and
+// source/common the code it shares with the other variants.
 //
 // A Matter On/Off Light with a latching relay. The SW terminal is for a
 // momentary push button, as in the stock Shelly "Momentary" input mode: every

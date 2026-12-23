@@ -41,16 +41,17 @@ ESP-Matter is used as a cloned repository rather than a component from the regis
 
 connectedhomeip is a submodule of esp-matter, so checking out the esp-matter commit and updating its submodules pulls the matching connectedhomeip commit automatically — it is not pinned separately. It lives in Espressif's connectedhomeip fork, not the upstream CSA repository, so those commits will not resolve there.
 
-The Dockerfile pins the toolchain. The `dependencies.lock` in each variant directory pins the components the build pulls from the registry. Between them every input is pinned, so rebuilding a commit gives you the binaries that commit produced.
+The Dockerfile pins the toolchain. `source/common/dependencies.lock` pins the components the build pulls from the registry, for every variant. Between them every input is pinned, so rebuilding a commit gives you the binaries that commit produced.
 
 ---
 
 ## Repository structure
 
-The repository organizes firmware by product and variant:
+The repository organizes firmware by product and variant, with the code and build settings they share in `common/`:
 
 ```
 source/
+├── common/              # Code and build settings shared by every variant
 ├── shelly-1-gen4/
 │   ├── light/           # Matter On/Off Light, latching relay (released)
 │   ├── light-momentary/ # Matter On/Off Light, latching relay, SW input for momentary push buttons (in development)
@@ -62,16 +63,28 @@ source/
     └── light-switch/    # Matter On/Off Light Switch, detached relay + SW input bound to other Matter devices (released)
 ```
 
-Each variant is a self-contained ESP-IDF project. In its `main/` directory, only these files are specific to it:
+Each variant is an ESP-IDF project of its own, and holds only what is specific to it:
 
-| File | What it holds | Differs between |
-|---|---|---|
-| `variant.cpp` | Endpoints, and what the relay and the SW terminal do | Variants |
-| `app_priv.h` | Compile-time constants, such as the opener's pulse width | Variants |
-| `board.h` | Pins | Devices |
-| `CHIPProjectConfig.h` | Product name and version | Both |
+| File | What it holds |
+|---|---|
+| `CMakeLists.txt` | Name and version |
+| `sdkconfig.defaults` | Matter product ID and number of endpoints |
+| `main/variant.cpp` | Endpoints, and what the relay and the SW terminal do |
+| `main/app_priv.h` | Compile-time constants, such as the opener's pulse width |
+| `main/CHIPProjectConfig.h` | Product name and version |
 
-Every other source file is the same in all variants. A change to one of them has to be copied to all the others.
+The pins are in `board.h` in the device's directory, such as `source/shelly-1-gen4/board.h`.
+
+Everything else is in `source/common/`, so a change there affects every variant:
+
+| Path | What it holds |
+|---|---|
+| `src/` | Relay, button, SW terminal, status LED, thermal protection and Matter startup |
+| `contact_sensor/` | Contact Sensor endpoint, built into the variants that ask for it in `main/CMakeLists.txt` |
+| `sdkconfig.defaults` | ESP-IDF, Thread and Matter settings. The variant's own file is applied on top |
+| `partitions.csv` | Flash layout |
+| `dependencies.lock` | Versions of the registry components |
+| `*.cmake`, `Kconfig.projbuild` | Build setup |
 
 Build commands run from inside the variant directory. The examples below build the Shelly 1 Gen4 `light` variant; to build a different one, substitute its hardware and variant directories in the `cd` command.
 
@@ -102,13 +115,12 @@ docker build -t automatous-io/shelly-gen4-builder:idf-v5.5.2-matter-2cb668c9 .de
 docker run --rm -it \
   -v "$PWD":/workspaces/shelly-1-gen4-matter-thread \
   -w /workspaces/shelly-1-gen4-matter-thread \
-  -e SDKCONFIG_DEFAULTS=sdkconfig.defaults.c6_thread_shelly \
   automatous-io/shelly-gen4-builder:idf-v5.5.2-matter-2cb668c9 bash
 ```
 
 The first build takes roughly 20–25 minutes and produces an image of about 18 GB. It compiles the Matter SDK's build environment. After that it starts in seconds, and it only rebuilds if the Dockerfile changes.
 
-Both SDKs are exported in every shell in the container, and `SDKCONFIG_DEFAULTS` is already set. Note that esp-matter's CMake overrides that environment variable during a build, so [Build](#build) still passes the defaults file with `-D`. To confirm which revisions an image holds:
+Both SDKs are exported in every shell in the container. To confirm which revisions an image holds:
 
 ```bash
 cat /opt/esp/esp-idf-version.txt          # v5.5.2
@@ -120,26 +132,21 @@ cat /opt/esp/connectedhomeip-commit.txt   # 8f943388...
 
 ## Build
 
-A variant has to be configured once before it can be built. From the repository root inside the container:
+From the repository root inside the container:
 
 ```bash
 cd source/shelly-1-gen4/light
-idf.py -DSDKCONFIG_DEFAULTS=sdkconfig.defaults.c6_thread_shelly set-target esp32c6
 idf.py build
 ```
 
-After that first `set-target`, the variant's `build/` directory records both the target and the defaults file, so every later build in that variant is just:
+The first build of a variant also configures it: it creates the variant's `sdkconfig` from the shared settings and the variant's own. ESP-IDF does not read those settings again after that. When they have changed, for example after a `git pull`, the build prints a warning, and this applies them:
 
 ```bash
+idf.py set-target esp32c6
 idf.py build
 ```
 
-Repeat the two-command form for each variant you build, and again after deleting a variant's `build/` directory or `sdkconfig`.
-
-Both flags are needed, for different reasons:
-
-- `-DSDKCONFIG_DEFAULTS` supplies the C6 and Thread settings. The container exports `SDKCONFIG_DEFAULTS` too, but esp-matter's `cmake_common/components_include.cmake` overwrites the CMake variable of that name, and ESP-IDF only reads the environment when that variable is empty. Passing `-D` puts the file where esp-matter won't drop it.
-- `set-target esp32c6` sets `IDF_TARGET` on the CMake command line. Each variant's `CMakeLists.txt` picks the device HAL before `project.cmake` runs, and an empty `IDF_TARGET` there is treated as `esp32`. Without it a clean checkout picks the esp32 HAL and stops with `please set esp32 as the IDF_TARGET`.
+That also discards anything you changed with `idf.py menuconfig`.
 
 The build produces individual `.bin` files in the `build/` directory. The application image is named after the variant; the light build produces `build/light.bin` and the opener build produces `build/opener.bin` and so on. The `Project build complete` line at the end of the build prints its exact path.
 

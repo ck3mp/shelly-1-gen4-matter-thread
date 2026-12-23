@@ -21,7 +21,7 @@ Safety, input and recovery fixes, the same in every variant on the Shelly 1 Gen4
 - After the last fabric is removed, the device can be paired over Bluetooth as well as over its old Thread network for 5 minutes. The LED turns off when that window closes.
 - The temperature sensor declares a range of -40 to 125°C instead of 20 to 100°C.
 - The CHIP UART shell is disabled.
-- The source files in `main/` are now the same in every variant, except for `variant.cpp`, `app_priv.h`, `board.h` and `CHIPProjectConfig.h`. See [Building from Source](docs/BUILDING.md#repository-structure).
+- The variants share their source code and build settings, in `source/common`, and build with a plain `idf.py build`. See [Building from Source](docs/BUILDING.md#repository-structure).
 
 #### Fixed
 - Short noise pulses on the SW wiring counted as a flip, and contacts that bounced for longer than 50ms could count more than once.
