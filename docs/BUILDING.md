@@ -63,24 +63,24 @@ source/
     └── light-switch/    # Matter On/Off Light Switch, detached relay + SW input bound to other Matter devices (released)
 ```
 
-Each variant is an ESP-IDF project of its own, and holds only what is specific to it:
+Each variant is an ESP-IDF project of its own, and holds only what sets it apart as a product:
 
 | File | What it holds |
 |---|---|
 | `CMakeLists.txt` | Name and version |
 | `sdkconfig.defaults` | Matter product ID and number of endpoints |
-| `main/variant.cpp` | Endpoints, and what the relay and the SW terminal do |
-| `main/app_priv.h` | Compile-time constants, such as the opener's pulse width |
 | `main/CHIPProjectConfig.h` | Product name and version |
+| `main/CMakeLists.txt` | Which directories of `common/` it is built from |
 
 The pins are in `board.h` in the device's directory, such as `source/shelly-1-gen4/board.h`.
 
-Everything else is in `source/common/`, so a change there affects every variant:
+All of the code is in `source/common/`, so a change there affects every variant that uses it:
 
 | Path | What it holds |
 |---|---|
 | `src/` | Relay, button, SW terminal, status LED, thermal protection and Matter startup |
-| `contact_sensor/` | Contact Sensor endpoint, built into the variants that ask for it in `main/CMakeLists.txt` |
+| `variants/` | What each variant does, on every device it is available for. `variant.cpp` has its endpoints and what the relay and the SW terminal do, `app_priv.h` its compile-time constants, such as the opener's pulse width |
+| `contact_sensor/` | Contact Sensor endpoint, for the Opener and Light Switch variants |
 | `sdkconfig.defaults` | ESP-IDF, Thread and Matter settings. The variant's own file is applied on top |
 | `partitions.csv` | Flash layout |
 | `dependencies.lock` | Versions of the registry components |

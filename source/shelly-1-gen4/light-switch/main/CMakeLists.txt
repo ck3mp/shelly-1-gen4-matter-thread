@@ -1,2 +1,2 @@
-set(EXTRA_COMMON_DIRS contact_sensor)
+set(COMMON_DIRS variants/light-switch contact_sensor)
 include("${CMAKE_CURRENT_LIST_DIR}/../../../common/main.cmake")
