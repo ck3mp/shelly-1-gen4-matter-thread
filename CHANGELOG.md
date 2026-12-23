@@ -134,6 +134,17 @@ First release of the Light Switch variant, contributed by [Tomas McGuinness](htt
 - On/Off Light Switch endpoint driven by the SW input, with binding dispatch for both unicast and group bound commands.
 - Two-endpoint Matter composition: an On/Off Light for the relay, controlled by app, voice, and the onboard button, and an On/Off Light Switch for the SW input, plus the Root Node.
 
+## Shelly 1 Gen4 Light Momentary
+
+### [Unreleased]
+
+The Light variant for momentary (push-button) wall switches. Derived from the Light 2.1.0 codebase; only the SW input handling differs.
+
+#### Added
+- Momentary SW input (GPIO10). Each push toggles the relay once, on press, and the release is ignored, matching the stock Shelly "Momentary" input mode. Each edge starts a polling debounce: a level change is accepted after two consecutive 10ms samples agree, and polling ends once the input has been stable for 50ms. The idle level is read at boot, so a button held during power-up does not toggle the relay.
+- Three-endpoint Matter composition, as on the Light variant: an On/Off Light for the relay, a Temperature Sensor, and the Root Node.
+- Distinct Matter Product ID (`0x8007`), so a Matter OTA image can only target this device and variant. Product name `Shelly 1 Gen4 MoT Momentary`.
+
 ## Shelly 1 Mini Gen4 Outlet
 
 ### [1.0.0] - 2026-07-06

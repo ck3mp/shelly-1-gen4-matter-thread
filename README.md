@@ -43,7 +43,7 @@ Each supported device has its own firmware builds under [`source/`](source/).
 
 | Device | Variants | Status |
 |---|---|---|
-| Shelly 1 Gen4 | Light, Outlet, Opener, Light Switch | Released |
+| Shelly 1 Gen4 | Light, Light Momentary, Outlet, Opener, Light Switch | Released (Light Momentary in development) |
 | Shelly 1 Mini Gen4 | Outlet, Light Switch | Released |
 
 More Gen4 devices are planned. See the [Roadmap](docs/ROADMAP.md).
@@ -57,15 +57,18 @@ Matter device types are declared by the firmware at flash time and cannot be cha
 | Variant | Matter device type | Relay behavior | Good for |
 |---|---|---|---|
 | Light | On/Off Light *(shown as only a light)* | Latching. Holds on or off until changed. | Lights and lighting circuits. |
+| Light Momentary | On/Off Light *(shown as only a light)* | Latching, but the SW terminal expects a momentary push button. Each push toggles the relay. | Lights wired to momentary (push-button) wall switches. |
 | Outlet | On/Off Plug-in Unit *(shown as an outlet, switch, fan, light)* | Latching. Holds on or off until changed. | Outlets, plug-in appliances, fans, heaters, pumps, lights, and other set-and-hold loads. |
 | Opener | On/Off Plug-in Unit + Contact Sensor | Momentary pulse, roughly 500ms. | Garage door openers, gates, doorbells, and other pulse-activated devices. |
 | Light Switch | On/Off Light + On/Off Light Switch | Latching, but the SW terminal is detached from the relay. | Repurposing the wall switch to control other Matter devices through a binding, while the local relay runs independently. |
 
-All four variants are available for the Shelly 1 Gen4. The Shelly 1 Mini Gen4 ships the Outlet and Light Switch variants. Every variant on both devices includes a temperature sensor endpoint.
+All five variants are available for the Shelly 1 Gen4. The Shelly 1 Mini Gen4 ships the Outlet and Light Switch variants. Every variant on both devices includes a temperature sensor endpoint.
 
 Light and Outlet are electrically identical. Both latch and hold state, and both keep the SW terminal as a physical wall toggle. They differ only in the Matter device type they report, which sets how your smart home app names, displays, and voice-controls the device, as a light or as an outlet. Some apps let you recategorize after pairing. Others fix the icon, label, and automations to the reported type, which cannot change after commissioning. Pick the variant that matches the load you wired, so the controls read the way you expect.
 
-The Light variant is the flagship release and the one pictured above. Power-on behavior on the latching variants (Light and Outlet) defaults to off and is configurable through the Matter StartUpOnOff attribute (off, on, toggle, or restore last state). Home Assistant users can write this attribute directly. Apple Home and Google Home have limited Matter attribute editing today, so the firmware default applies there until those apps improve.
+Light Momentary is the Light variant for momentary (push-button) wall switches, matching the stock Shelly "Momentary" input mode. A push button changes the SW input twice per push, on press and on release, so on the Light variant each push turns the light on and straight back off. Light Momentary toggles the relay once on each press and ignores the release. Everything else, including the onboard button, works as on the Light variant. It has its own Matter Product ID, so a Light update served through Home Assistant is never offered to it, and the reverse.
+
+The Light variant is the flagship release and the one pictured above. Power-on behavior on the latching variants (Light, Light Momentary, and Outlet) defaults to off and is configurable through the Matter StartUpOnOff attribute (off, on, toggle, or restore last state). Home Assistant users can write this attribute directly. Apple Home and Google Home have limited Matter attribute editing today, so the firmware default applies there until those apps improve.
 
 The Light Switch variant, contributed by [Tomas McGuinness](https://github.com/tomasmcguinness), decouples the SW terminal from the local relay. Flipping the wall switch no longer toggles the wired load. Instead it sends a Matter Toggle command through a second On/Off Light Switch endpoint, which you bind to other Matter devices such as bulbs, groups, or scenes. The local relay stays on the On/Off Light endpoint and is controlled by your smart home app, by voice, and by the onboard button. Out of the box the wall switch does nothing until you configure a binding. To keep local control as well, bind the switch endpoint back to the device's own light endpoint. You can write the binding with chip-tool. Home Assistant users can use the [Matter Binding Helper](https://github.com/cedricziel/ha-matter-binding-helper) by Cedric Ziel, which makes it straightforward.
 
@@ -90,7 +93,7 @@ Once it is up and running, [updates are available](docs/UPDATING.md) through Hom
 - Shelly web UI install, with no UART adapter required (unless you want [reversibility](docs/REVERSIBILITY.md)).
 - Updates through Home Assistant with Matter OTA.
 - Physical button toggle on the onboard relay button.
-- External wall switch input on the SW terminal.
+- External wall switch input on the SW terminal, for latching rocker switches or, with the Light Momentary variant, momentary push buttons.
 - Configurable power-on behavior through the Matter StartUpOnOff attribute.
 - Status LED indication for BLE advertising, Thread connecting, and Thread connected.
 - Identify support. Blink the LED on command from any Matter controller to locate the device.
@@ -149,13 +152,14 @@ shelly-1-gen4-matter-thread/
 ├── scripts/           Build scripts that package the release artifacts.
 └── source/
     ├── shelly-1-gen4/
-    │   ├── light/         Matter On/Off Light, latching relay. Released.
-    │   ├── opener/        Matter On/Off Plug-in Unit + Contact Sensor, momentary pulse. Released.
-    │   ├── outlet/        Matter On/Off Plug-in Unit, latching relay, SW kept as a wall toggle. Released.
-    │   └── light-switch/  Matter On/Off Light Switch, detached relay with the SW input bound to other Matter devices. Released.
+    │   ├── light/            Matter On/Off Light, latching relay. Released.
+    │   ├── light-momentary/  Matter On/Off Light, latching relay, SW input for momentary push buttons. In development.
+    │   ├── opener/           Matter On/Off Plug-in Unit + Contact Sensor, momentary pulse. Released.
+    │   ├── outlet/           Matter On/Off Plug-in Unit, latching relay, SW kept as a wall toggle. Released.
+    │   └── light-switch/     Matter On/Off Light Switch, detached relay with the SW input bound to other Matter devices. Released.
     └── shelly-1-mini-gen4/
-        ├── outlet/        Matter On/Off Plug-in Unit, latching relay. Released.
-        └── light-switch/  Matter On/Off Light Switch, detached relay with the SW input bound to other Matter devices. Released.
+        ├── outlet/           Matter On/Off Plug-in Unit, latching relay. Released.
+        └── light-switch/     Matter On/Off Light Switch, detached relay with the SW input bound to other Matter devices. Released.
 ```
 
 Each variant directory under `source/` is a self-contained ESP-IDF project. See [Building from Source](docs/BUILDING.md) for what each variant does and how to build it.

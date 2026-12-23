@@ -53,6 +53,7 @@ The repository organizes firmware by product and variant:
 source/
 ├── shelly-1-gen4/
 │   ├── light/           # Matter On/Off Light, latching relay (released)
+│   ├── light-momentary/ # Matter On/Off Light, latching relay, SW input for momentary push buttons (in development)
 │   ├── opener/          # Matter On/Off Plug-in Unit + Contact Sensor, momentary pulse (released)
 │   ├── outlet/          # Matter On/Off Plug-in Unit, latching relay, SW kept as a wall toggle (released)
 │   └── light-switch/    # Matter On/Off Light Switch, detached relay + SW input bound to other Matter devices (released)

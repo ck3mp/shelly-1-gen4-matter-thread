@@ -1,0 +1,41 @@
+//
+// Copyright 2026 AUTOMATOUS.IO
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+// switch_input.h
+
+#pragma once
+
+#include <esp_err.h>
+
+// Initialize the wall switch input (GPIO10 on Shelly 1 Gen4).
+//
+// Configures GPIO10 as an interrupt-driven input for a momentary
+// (push-button) wall switch. Each edge starts a short polling debounce,
+// and the Matter OnOff attribute on the light endpoint toggles once on
+// each confirmed press. Releases are ignored.
+//
+// This matches the stock Shelly "Momentary" input mode: every push
+// toggles the relay ON -> OFF or OFF -> ON. A latching rocker switch
+// would only toggle on every second flip; use the light variant for
+// those.
+//
+// HARDWARE NOTE: The Shelly 1 Gen4 PCB has an external pull resistor
+// on GPIO10. Do not enable the internal pullup or pulldown — internal
+// pulls will fight the external circuit and prevent the ISR from
+// firing. See switch_input.cpp for details.
+//
+// Returns ESP_OK on success, error code on failure.
+esp_err_t switch_input_init(void);
