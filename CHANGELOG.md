@@ -2,11 +2,11 @@
 
 All notable changes to this firmware are recorded here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-Each firmware variant versions independently, and releases are grouped by device and variant below. Switching a device between variants always requires full reset and re-commission, because each variant is a different Matter device type.
+From 3.0.0 on, every variant on every device has the same version. Before that, each had its own. Releases are grouped by device and variant below. Switching a device between variants always requires full reset and re-commission, because each variant is a different Matter device type.
 
 ## All devices and variants
 
-### [Unreleased]
+### [3.0.0] - Unreleased
 
 Safety, input and recovery fixes, the same in every variant on the Shelly 1 Gen4 and the Shelly 1 Mini Gen4.
 
@@ -21,6 +21,7 @@ Safety, input and recovery fixes, the same in every variant on the Shelly 1 Gen4
 - After the last fabric is removed, the device can be paired over Bluetooth as well as over its old Thread network for 5 minutes. The LED turns off when that window closes.
 - The temperature sensor declares a range of -40 to 125°C instead of 20 to 100°C.
 - The CHIP UART shell is disabled.
+- The version is now the same for every variant, starting at 3.0.0.
 - The variants share their source code and build settings, in `source/common`, and build with a plain `idf.py build`. See [Building from Source](docs/BUILDING.md#repository-structure).
 
 #### Fixed
@@ -112,7 +113,7 @@ First public release. Matter On/Off Light device type with latching relay behavi
 
 ## Shelly 1 Gen4 Opener
 
-### [Unreleased]
+### [3.0.0] - Unreleased
 
 Closes two more ways the momentary pulse could leave the relay energized. Also includes everything under [All devices and variants](#all-devices-and-variants).
 
@@ -153,6 +154,13 @@ First release of the Outlet variant. Matter On/Off Plug-in Unit with latching re
 
 ## Shelly 1 Gen4 Light Switch
 
+### [3.0.0] - Unreleased
+
+The relay is a plug to smart home apps instead of a light. Also includes everything under [All devices and variants](#all-devices-and-variants).
+
+#### Changed
+- The relay is a Matter On/Off Plug-in Unit instead of an On/Off Light. Apple Home shows a Matter light as a light only, and lets you choose between light, fan and outlet for a plug. The endpoint ids stay the same, and so do bindings. **This changes existing setups:** Home Assistant lists the relay as a switch instead of a light, so automations and dashboards that use the light entity need updating. An app that keeps showing a light needs the device removed and added again.
+
 ### [2.2.0] - 2026-07-29
 
 Wall switch state exposure. The toggle position on the SW terminal is now visible to controllers as a contact sensor.
@@ -175,7 +183,7 @@ First release of the Light Switch variant, contributed by [Tomas McGuinness](htt
 
 ## Shelly 1 Gen4 Light Momentary
 
-### [Unreleased]
+### [3.0.0] - Unreleased
 
 The Light variant for momentary (push-button) wall switches. Derived from the Light 2.1.0 codebase. It includes everything under [All devices and variants](#all-devices-and-variants); only the SW input handling differs from the Light variant.
 
@@ -197,6 +205,10 @@ First release for the Shelly 1 Mini Gen4, the first supported device beyond the 
 - Distinct Matter Product ID (`0x8005`), so a Matter OTA image can only target this device and variant.
 
 ## Shelly 1 Mini Gen4 Light Switch
+
+### [3.0.0] - Unreleased
+
+The relay is a plug to smart home apps instead of a light, with the same effect on existing setups as on the [Shelly 1 Gen4](#shelly-1-gen4-light-switch). Also includes everything under [All devices and variants](#all-devices-and-variants).
 
 ### [1.0.0] - 2026-09-26
 

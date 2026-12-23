@@ -24,7 +24,8 @@
 // What makes this the Light Switch variant. app_priv.h holds its constants, and
 // source/common the code it shares with the other variants.
 //
-// A Matter On/Off Light with a latching relay, detached from the SW terminal.
+// A Matter On/Off Plug-in Unit with a latching relay, detached from the SW
+// terminal.
 // Flipping the wall switch sends a Toggle command to the devices bound to the
 // On/Off Light Switch endpoint, and a contact sensor reports its position.
 
@@ -97,14 +98,16 @@ void variant_create_endpoints(node_t *node)
     // resolves the bound peer and opens a CASE session but never emits the command.
     client::set_request_callback(bound_command_callback, bound_group_command_callback, NULL);
 
-    // The On/Off Light is connected to the Shelly's relay.
-    on_off_light::config_t light_config;
-    light_config.on_off.on_off = DEFAULT_POWER;
-    endpoint_t *light_endpoint = on_off_light::create(node, &light_config, ENDPOINT_FLAG_NONE, nullptr);
-    ABORT_APP_ON_FAILURE(light_endpoint != nullptr, ESP_LOGE(TAG, "Failed to create on_off_light endpoint"));
+    // The On/Off Plug-in Unit is connected to the Shelly's relay. Not an On/Off
+    // Light: Apple Home shows those as a light only, while a plug can be
+    // displayed as a light, a fan or an outlet, whatever the relay switches.
+    on_off_plug_in_unit::config_t relay_config;
+    relay_config.on_off.on_off = DEFAULT_POWER;
+    endpoint_t *relay_endpoint = on_off_plug_in_unit::create(node, &relay_config, ENDPOINT_FLAG_NONE, nullptr);
+    ABORT_APP_ON_FAILURE(relay_endpoint != nullptr, ESP_LOGE(TAG, "Failed to create on_off_plug_in_unit endpoint"));
 
-    relay_endpoint_id = endpoint::get_id(light_endpoint);
-    ESP_LOGI(TAG, "Light created with endpoint_id %d", relay_endpoint_id);
+    relay_endpoint_id = endpoint::get_id(relay_endpoint);
+    ESP_LOGI(TAG, "Relay created with endpoint_id %d", relay_endpoint_id);
 
     // The On/Off Light Switch is connected to the Shelly's SW input.
     on_off_light_switch::config_t switch_config;

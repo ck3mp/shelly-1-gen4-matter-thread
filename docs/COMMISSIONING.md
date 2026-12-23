@@ -60,7 +60,9 @@ Scan the QR code above with the Home app, or enter the setup code manually.
 4. Press Add Anyway when prompted. This is expected. See [Certification](CERTIFICATION.md) for why.
 5. Name the device and place it in a room.
 
-> Note for users coming from HomeKit Bridge or Home Assistant setups. HomeKit's reclassify as Fan, Light, or Switch option, available when bridging a stock Shelly through Home Assistant, is not available with native Matter devices. The Matter device type is declared by the firmware at flash time and cannot be changed in the Apple Home app. If you need a different device type, flash the [variant](../README.md#variants) that provides it.
+**Showing the device as a light, fan or outlet.** Apple Home offers this choice, called Display As in the accessory settings, for the variants that report a Matter plug: Outlet and Light Switch. The Light and Light Momentary variants report a Matter light, and Apple Home always shows those as a light. The type a device reports is fixed by the firmware, so to change it, flash the [variant](../README.md#variants) that provides the one you need.
+
+A Light Switch from before 3.0.0 also reports a light. After updating it, remove it from Apple Home and add it again if the choice does not appear.
 
 ---
 

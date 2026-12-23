@@ -5,6 +5,23 @@ if(NOT DEFINED ENV{ESP_MATTER_PATH})
     message(FATAL_ERROR "Please set ESP_MATTER_PATH to the path of esp-matter repo")
 endif()
 
+# The version, from the same header as the firmware takes it from.
+set(version_header "${CMAKE_CURRENT_LIST_DIR}/version.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${version_header}")
+file(READ "${version_header}" version_text)
+if(NOT version_text MATCHES "SOFTWARE_VERSION +(0x[0-9a-fA-F]+)")
+    message(FATAL_ERROR "No version number in ${version_header}")
+endif()
+math(EXPR PROJECT_VER_NUMBER "${CMAKE_MATCH_1}")
+if(NOT version_text MATCHES "SOFTWARE_VERSION_STRING +\"(([0-9]+)\\.([0-9]+)\\.([0-9]+))\"")
+    message(FATAL_ERROR "No version string of the form X.Y.Z in ${version_header}")
+endif()
+set(PROJECT_VER "${CMAKE_MATCH_1}")
+math(EXPR expected_number "(${CMAKE_MATCH_2} << 16) | (${CMAKE_MATCH_3} << 8) | ${CMAKE_MATCH_4}")
+if(NOT PROJECT_VER_NUMBER EQUAL expected_number)
+    message(FATAL_ERROR "The version string and number in ${version_header} do not agree")
+endif()
+
 # Every Shelly Gen4 device has an ESP32-C6. Setting the target here means a
 # plain `idf.py build` works, without `idf.py set-target` first.
 if(IDF_TARGET AND NOT IDF_TARGET STREQUAL "esp32c6")

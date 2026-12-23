@@ -28,7 +28,7 @@ Every field that the device matches against is read from the build:
   - vendor / product ID from the variant's sdkconfig (CONFIG_DEVICE_VENDOR_ID /
     CONFIG_DEVICE_PRODUCT_ID); an opener build can never get an outlet's PID.
     Matter OTA only ever offers it to the variant it was built for.
-  - software version (number + string) from main/CHIPProjectConfig.h
+  - software version (number + string) from source/common/version.h
     (CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION[_STRING]). The script refuses
     to package a build that predates the header (version string not compiled
     into the .bin). The .ota header cannot claim a version its payload
@@ -85,7 +85,7 @@ def main():
     variant = json.load(open(desc))["project_name"]
 
     sdkconfig = os.path.join(variant_dir, "sdkconfig")
-    header = os.path.join(variant_dir, "main", "CHIPProjectConfig.h")
+    header = os.path.join(variant_dir, "..", "..", "common", "version.h")
     app_bin = os.path.join(build, f"{variant}.bin")
     for p in (sdkconfig, header, app_bin):
         if not os.path.isfile(p):

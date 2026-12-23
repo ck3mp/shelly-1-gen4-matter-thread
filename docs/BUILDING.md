@@ -67,9 +67,9 @@ Each variant is an ESP-IDF project of its own, and holds only what sets it apart
 
 | File | What it holds |
 |---|---|
-| `CMakeLists.txt` | Name and version |
+| `CMakeLists.txt` | Name |
 | `sdkconfig.defaults` | Matter product ID and number of endpoints |
-| `main/CHIPProjectConfig.h` | Product name and version |
+| `main/CHIPProjectConfig.h` | Product name and hardware version |
 | `main/CMakeLists.txt` | Which directories of `common/` it is built from |
 
 The pins are in `board.h` in the device's directory, such as `source/shelly-1-gen4/board.h`.
@@ -81,6 +81,7 @@ All of the code is in `source/common/`, so a change there affects every variant 
 | `src/` | Relay, button, SW terminal, status LED, thermal protection and Matter startup |
 | `variants/` | What each variant does, on every device it is available for. `variant.cpp` has its endpoints and what the relay and the SW terminal do, `app_priv.h` its compile-time constants, such as the opener's pulse width |
 | `contact_sensor/` | Contact Sensor endpoint, for the Opener and Light Switch variants |
+| `version.h` | Firmware version, the same for every variant |
 | `sdkconfig.defaults` | ESP-IDF, Thread and Matter settings. The variant's own file is applied on top |
 | `partitions.csv` | Flash layout |
 | `dependencies.lock` | Versions of the registry components |
@@ -194,7 +195,7 @@ The `.ota` served to commissioned devices through Home Assistant:
 python3 scripts/make-matter-ota.py source/shelly-1-gen4/light
 ```
 
-It calls `ota_image_tool.py` from the connectedhomeip checkout, found via `ESP_MATTER_PATH`. It has to run inside the container. It reads the vendor and product ID from the build's `sdkconfig` and the software version from `CHIPProjectConfig.h`; the image always matches the firmware it came from and can only target the device and variant it was built for. The output is `automatous-io-{hardware}-{variant}-vX.Y.Z.ota`. See [Updating](UPDATING.md) for how to serve it.
+It calls `ota_image_tool.py` from the connectedhomeip checkout, found via `ESP_MATTER_PATH`. It has to run inside the container. It reads the vendor and product ID from the build's `sdkconfig` and the software version from `source/common/version.h`; the image always matches the firmware it came from and can only target the device and variant it was built for. The output is `automatous-io-{hardware}-{variant}-vX.Y.Z.ota`. See [Updating](UPDATING.md) for how to serve it.
 
 ---
 
