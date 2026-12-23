@@ -43,7 +43,7 @@
 //   4. Update the Matter OnOff attribute to reflect the off state.
 //
 // Steps 1 to 3 do not depend on the Matter stack. When the fault clears,
-// the light stays off until it is next turned on.
+// the relay stays off until it is next turned on.
 //
 // Must be called after status_led_init() and relay_init().
 //

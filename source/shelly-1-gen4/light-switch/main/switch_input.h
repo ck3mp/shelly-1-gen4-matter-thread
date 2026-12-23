@@ -19,37 +19,22 @@
 #pragma once
 
 #include <esp_err.h>
-#include <stdbool.h>
 
-// Initialize the wall switch input (GPIO10 on Shelly 1 Gen4).
+// Initialize the input on the SW terminal (SWITCH_INPUT_GPIO in board.h).
 //
-// Configures GPIO10 as an interrupt-driven input. On any edge (rising
-// or falling), debounces for 50ms and then toggles the Matter OnOff
-// attribute on the light endpoint.
+// Configures it as an interrupt-driven input. Each edge starts a short
+// polling debounce, and variant_switch_changed() is called on the switch
+// input task each time the debounced level changes. What that does is up
+// to the variant; see variant.cpp.
 //
-// This implements the "Toggle" behavior expected when wiring a standard
-// wall switch to the SW terminal — every flip of the switch toggles the
-// relay state, regardless of switch position.
-//
-// Each debounced edge also publishes the settled toggle position to the
-// Boolean State cluster on the contact sensor endpoint, so controllers
-// can see the physical switch state that detached mode otherwise hides.
-//
-// HARDWARE NOTE: The Shelly 1 Gen4 PCB has an external pull resistor
-// on GPIO10. Do not enable the internal pullup or pulldown — internal
-// pulls will fight the external circuit and prevent the ISR from
-// firing. See switch_input.cpp for details.
+// HARDWARE NOTE: The external circuit on the Shelly PCB defines the level
+// of this pin. Do not enable the internal pullup or pulldown — internal
+// pulls will fight the external circuit and prevent the ISR from firing.
+// See switch_input.cpp for details.
 //
 // Returns ESP_OK on success, error code on failure.
 esp_err_t switch_input_init(void);
 
-// Read the current wall switch position as the Matter StateValue
-// (true = toggle on/closed, false = off/open), applying
-// SWITCH_ON_IS_HIGH. Used to seed the endpoint's initial value at boot.
-bool switch_input_read_state(void);
-
-// Push the current switch position to the Boolean State cluster on the
-// contact sensor endpoint. Called on each debounced edge, and once after
-// Matter starts to publish the boot state. Takes the CHIP stack lock
-// internally.
-void switch_input_report(void);
+// The current debounced level, 0 or 1. Valid once switch_input_init() has
+// returned. Safe to call from any task.
+int switch_input_level(void);

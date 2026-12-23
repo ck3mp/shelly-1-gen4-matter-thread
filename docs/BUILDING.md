@@ -62,7 +62,18 @@ source/
     └── light-switch/    # Matter On/Off Light Switch, detached relay + SW input bound to other Matter devices (released)
 ```
 
-Each variant is a self-contained ESP-IDF project. Build commands run from inside the variant directory. The examples below build the Shelly 1 Gen4 `light` variant; to build a different one, substitute its hardware and variant directories in the `cd` command.
+Each variant is a self-contained ESP-IDF project. In its `main/` directory, only these files are specific to it:
+
+| File | What it holds | Differs between |
+|---|---|---|
+| `variant.cpp` | Endpoints, and what the relay and the SW terminal do | Variants |
+| `app_priv.h` | Compile-time constants, such as the opener's pulse width | Variants |
+| `board.h` | Pins | Devices |
+| `CHIPProjectConfig.h` | Product name and version | Both |
+
+Every other source file is the same in all variants. A change to one of them has to be copied to all the others.
+
+Build commands run from inside the variant directory. The examples below build the Shelly 1 Gen4 `light` variant; to build a different one, substitute its hardware and variant directories in the `cd` command.
 
 ---
 

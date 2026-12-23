@@ -25,12 +25,14 @@ The LED follows Shelly's standard convention. A solid LED means connected and wo
 
 | LED pattern | Timing | Meaning |
 |---|---|---|
-| Off | n/a | Device starting up. On Light after 2.1.0 and Light Momentary, also not paired and no longer accepting pairing; power cycle it to try again |
+| Off | n/a | Device starting up, or not paired and no longer accepting pairing \*. Power cycle it to try again |
 | Rapid blink | ~200ms on, 200ms off | BLE advertising, ready for commissioning |
 | Slow blink | ~1s on, 1s off | Joining Thread network |
 | Solid on | Continuous | Connected and operational |
 | Identify blink | 100ms on, 900ms off | Identify command active |
-| Fault blink | 100ms on, 100ms off | Light after 2.1.0 and Light Momentary only: relay held off because the device is too hot or cannot read its temperature |
+| Fault blink | 100ms on, 100ms off | Relay held off because the device is too hot or cannot read its temperature \* |
+
+\* Not in Shelly 1 Gen4 v2.1.0 (Light Switch v2.2.0), Shelly 1 Mini Gen4 v1.0.0, or anything older. Those keep the rapid blink after pairing closes, and do not show faults on the LED.
 
 ---
 

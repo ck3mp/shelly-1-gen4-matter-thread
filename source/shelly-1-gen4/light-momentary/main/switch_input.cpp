@@ -17,7 +17,9 @@
 // switch_input.cpp
 
 #include "switch_input.h"
+#include "app_driver.h"
 #include "app_priv.h"
+#include "board.h"
 
 #include <esp_log.h>
 #include <driver/gpio.h>
@@ -27,50 +29,40 @@
 
 static const char *TAG = "switch_input";
 
-// Shelly 1 Gen4 wall switch input.
-//
 // HARDWARE NOTE: GPIO_PULLUP_DISABLE and GPIO_PULLDOWN_DISABLE are
-// required. The Shelly PCB has an external pull resistor on GPIO10.
-// Enabling either internal pull will fight the external circuit and
-// prevent the ISR from firing. Do not "fix" this by adding a pull.
-#define SWITCH_INPUT_GPIO   GPIO_NUM_10
+// required. The external circuit on the Shelly PCB defines the level of
+// this pin. Enabling either internal pull will fight it and prevent the
+// ISR from firing. Do not "fix" this by adding a pull.
+
 #define QUEUE_DEPTH         10
 #define TASK_STACK_SIZE     4096
 #define TASK_PRIORITY       10
 
-// GPIO level while the momentary button is held. The light-switch variant
-// documents that a closed SW reads HIGH on this board. If this turns out
-// to be inverted on some hardware, each push still toggles exactly once,
-// just on release instead of on press.
-#define SWITCH_PRESSED_LEVEL    1
-
-// A momentary button changes the input twice per push, so an edge alone
-// cannot say whether it was a press or a release. Each edge instead
-// starts a polling pass that tracks the debounced level.
+// An edge alone does not say that the input changed: contacts bounce, and
+// noise on the wiring causes edges too. Each edge instead starts a polling
+// pass that tracks the debounced level, and only a change of that level is
+// passed on.
 //
-// A level change is accepted once enough consecutive samples agree. One
-// sample at the old level starts the count again.
-//   - Press: PRESS_SAMPLES. Pulses up to 20ms are always rejected as noise
-//     and pushes of more than 30ms always count.
-//   - Release: RELEASE_SAMPLES, about 50ms. Longer, because the next press
-//     is only accepted after it, and contacts that bounce as they open
-//     would otherwise count as a second push.
+// A new level is accepted once enough samples in a row agree. One sample
+// at the old level starts the count again. app_priv.h sets how many:
+// SWITCH_HIGH_SAMPLES to accept HIGH, SWITCH_LOW_SAMPLES to accept LOW.
+// With N samples, pulses up to (N - 1) * 10ms are always rejected as noise
+// and a level held for more than N * 10ms always counts.
 //
 // Polling stops once the input has held one level for STABLE_SAMPLES.
 // MAX_POLL_SAMPLES caps a pass so a noisy input cannot keep the task
 // polling forever; any later edge starts a new pass.
 #define SAMPLE_MS               10
-#define PRESS_SAMPLES           3
-#define RELEASE_SAMPLES         5
 #define STABLE_SAMPLES          5
 #define MAX_POLL_SAMPLES        (2000 / SAMPLE_MS)
 
 // At least one tick, whatever CONFIG_FREERTOS_HZ is set to.
 #define SAMPLE_TICKS            ((pdMS_TO_TICKS(SAMPLE_MS) > 0) ? pdMS_TO_TICKS(SAMPLE_MS) : 1)
 
-// Debounced level of the input as of the end of the last poll pass.
-// Seeded at init so a button held during boot does not toggle the relay.
-static int last_stable_level = 0;
+// Debounced level of the input. Written only by switch_input_init() before
+// the task starts, and by the task after that. Seeded at init, so the
+// position of the switch at boot does not count as a change.
+static volatile int stable_level = 0;
 
 // ISR-to-task communication queue. Written by the ISR (FromISR),
 // read by the task. File-static so the ISR can reach it.
@@ -82,18 +74,17 @@ static void IRAM_ATTR switch_input_isr(void *arg)
     xQueueSendFromISR(switch_evt_queue, &gpio_num, nullptr);
 }
 
-// Run one debounce pass after an edge. Toggles the light once for each
-// confirmed released-to-pressed transition, and ignores releases.
+// Run one debounce pass after an edge. Reports each confirmed level change,
+// in either direction.
 static void poll_pass(void)
 {
     uint32_t io_num;
 
     // Drain now, not after polling. Edges that arrive while this pass
-    // runs stay queued and trigger one more pass, so a press that lands
+    // runs stay queued and trigger one more pass, so a change that lands
     // just after the final sample is never lost.
     while (xQueueReceive(switch_evt_queue, &io_num, 0) == pdTRUE) {}
 
-    int state = last_stable_level;
     int differing = 0;
     int stable = 0;
 
@@ -101,30 +92,22 @@ static void poll_pass(void)
         vTaskDelay(SAMPLE_TICKS);
         int level = gpio_get_level(SWITCH_INPUT_GPIO);
 
-        if (level == state) {
+        if (level == stable_level) {
             differing = 0;
             stable++;
             continue;
         }
 
         stable = 0;
-        int needed = (state == SWITCH_PRESSED_LEVEL) ? RELEASE_SAMPLES : PRESS_SAMPLES;
-        if (++differing < needed) {
+        if (++differing < (level ? SWITCH_HIGH_SAMPLES : SWITCH_LOW_SAMPLES)) {
             continue;
         }
 
-        state = level;
         differing = 0;
-        if (state == SWITCH_PRESSED_LEVEL) {
-            // app_driver logs whether the light actually toggled.
-            ESP_LOGI(TAG, "Momentary press");
-            app_driver_light_toggle();
-        } else {
-            ESP_LOGD(TAG, "Momentary release ignored");
-        }
+        stable_level = level;
+        ESP_LOGI(TAG, "Switch input is now %s", level ? "HIGH" : "LOW");
+        variant_switch_changed(level);
     }
-
-    last_stable_level = state;
 }
 
 static void switch_input_task(void *arg)
@@ -139,9 +122,9 @@ static void switch_input_task(void *arg)
 
 esp_err_t switch_input_init(void)
 {
-    // Configure GPIO10 as edge-interrupt input. See HARDWARE NOTE above
+    // Configure the pin as edge-interrupt input. See HARDWARE NOTE above
     // for why both internal pulls are disabled. Configured before the
-    // task starts so the idle level can be seeded from it.
+    // task starts so the starting level can be seeded from it.
     gpio_config_t switch_cfg = {
         .pin_bit_mask = (1ULL << SWITCH_INPUT_GPIO),
         .mode = GPIO_MODE_INPUT,
@@ -155,7 +138,7 @@ esp_err_t switch_input_init(void)
         return err;
     }
 
-    last_stable_level = gpio_get_level(SWITCH_INPUT_GPIO);
+    stable_level = gpio_get_level(SWITCH_INPUT_GPIO);
 
     // Create the ISR-to-task communication queue and the task that
     // services it. The task must exist before the ISR can fire
@@ -188,14 +171,19 @@ esp_err_t switch_input_init(void)
         return err;
     }
 
-    ESP_LOGI(TAG, "Switch input initialized on GPIO%d (momentary, idle level %d)",
-             SWITCH_INPUT_GPIO, last_stable_level);
+    ESP_LOGI(TAG, "Switch input initialized on GPIO%d (level %d)",
+             SWITCH_INPUT_GPIO, stable_level);
 
-    // Run one pass now. An edge between reading the idle level and adding
-    // the handler raised no interrupt, and would leave last_stable_level
-    // wrong until the next one. Matter has not started, so a press seen
-    // here does not toggle the light.
+    // Run one pass now. An edge between reading the level and adding the
+    // handler raised no interrupt, and would leave stable_level wrong until
+    // the next one. Matter has not started, so a change seen here does not
+    // toggle anything.
     uint32_t gpio_num = SWITCH_INPUT_GPIO;
     xQueueSend(switch_evt_queue, &gpio_num, 0);
     return ESP_OK;
+}
+
+int switch_input_level(void)
+{
+    return stable_level;
 }

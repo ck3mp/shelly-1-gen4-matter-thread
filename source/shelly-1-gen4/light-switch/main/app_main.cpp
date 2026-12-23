@@ -3,9 +3,6 @@
 // Portions derived from Espressif esp-matter examples,
 // originally released into the public domain / CC0.
 //
-// Detached relay support (the SW input drives a Matter binding instead of the
-// local relay) contributed by Tomas McGuinness (https://github.com/tomasmcguinness).
-//
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -23,6 +20,7 @@
 
 #include <esp_err.h>
 #include <esp_log.h>
+#include <esp_ota_ops.h>
 #include <nvs_flash.h>
 
 #include <esp_matter.h>
@@ -32,37 +30,37 @@
 #include <common_macros.h>
 #include <log_heap_numbers.h>
 
-#include <app_priv.h>
+#include <app_driver.h>
 #include <app_reset.h>
 #include <status_led.h>
 #include <button.h>
 #include <thermal.h>
 #include <switch_input.h>
 #include <relay.h>
-
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
+#include <esp_openthread_types.h>
 #include <platform/ESP32/OpenthreadLauncher.h>
+
+#define ESP_OPENTHREAD_DEFAULT_RADIO_CONFIG()                                           \
+    {                                                                                   \
+        .radio_mode = RADIO_MODE_NATIVE,                                                \
+    }
+
+#define ESP_OPENTHREAD_DEFAULT_HOST_CONFIG()                                            \
+    {                                                                                   \
+        .host_connection_mode = HOST_CONNECTION_MODE_NONE,                              \
+    }
+
+#define ESP_OPENTHREAD_DEFAULT_PORT_CONFIG()                                            \
+    {                                                                                   \
+        .storage_partition_name = "nvs", .netif_queue_size = 10, .task_queue_size = 10, \
+    }
 #endif
 
 #include <app/server/CommissioningWindowManager.h>
 #include <app/server/Server.h>
 
-#ifdef CONFIG_ENABLE_SET_CERT_DECLARATION_API
-#include <esp_matter_providers.h>
-#include <lib/support/Span.h>
-#ifdef CONFIG_SEC_CERT_DAC_PROVIDER
-#include <platform/ESP32/ESP32SecureCertDACProvider.h>
-#elif defined(CONFIG_FACTORY_PARTITION_DAC_PROVIDER)
-#include <platform/ESP32/ESP32FactoryDataProvider.h>
-#endif
-using namespace chip::DeviceLayer;
-#endif
-
 static const char *TAG = "app_main";
-uint16_t light_endpoint_id = 0;
-uint16_t switch_endpoint_id = 0;
-uint16_t temperature_endpoint_id = 0;
-uint16_t contact_sensor_endpoint_id = 0;
 
 using namespace esp_matter;
 using namespace esp_matter::attribute;
@@ -70,12 +68,13 @@ using namespace esp_matter::endpoint;
 
 constexpr auto k_timeout_seconds = 300;
 
-#ifdef CONFIG_ENABLE_SET_CERT_DECLARATION_API
-extern const uint8_t cd_start[] asm("_binary_certification_declaration_der_start");
-extern const uint8_t cd_end[] asm("_binary_certification_declaration_der_end");
+// How long to blink for an Identify TriggerEffect command. The longest
+// effect Matter defines, Breathe, is 15 one-second cycles.
+constexpr uint32_t k_identify_effect_ms = 15000;
 
-const chip::ByteSpan cdSpan(cd_start, static_cast<size_t>(cd_end - cd_start));
-#endif // CONFIG_ENABLE_SET_CERT_DECLARATION_API
+// How long a new OTA image has to run before it is kept. Long enough to get
+// past joining Thread and the first temperature reports.
+constexpr uint32_t k_ota_confirm_delay_ms = 30000;
 
 #if CONFIG_ENABLE_ENCRYPTED_OTA
 extern const char decryption_key_start[] asm("_binary_esp_image_encryption_key_pem_start");
@@ -128,8 +127,8 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
         ESP_LOGI(TAG, "Commissioning window opened");
         MEMORY_PROFILER_DUMP_HEAP_STAT("commissioning window opened");
         // Only show BLE advertising LED if device is truly uncommissioned.
-        // Commissioned devices may open windows for Multi-Admin pairing —
-        // in that case, preserve the connected state to avoid confusing users.
+        // Commissioned devices may open windows for Multi-Admin pairing.
+        // In that case, preserve the connected state to avoid confusing users.
         if (chip::Server::GetInstance().GetFabricTable().FabricCount() == 0) {
             status_led_set_state(LED_STATE_BLE_ADVERTISING);
         } else {
@@ -139,6 +138,13 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
 
     case chip::DeviceLayer::DeviceEventType::kCommissioningWindowClosed:
         ESP_LOGI(TAG, "Commissioning window closed");
+        // This event also fires when a controller connects to start
+        // commissioning. The window still counts as open then, so the LED
+        // only goes off once the device can no longer be paired.
+        if (chip::Server::GetInstance().GetFabricTable().FabricCount() == 0 &&
+            !chip::Server::GetInstance().GetCommissioningWindowManager().IsCommissioningWindowOpen()) {
+            status_led_set_state(LED_STATE_OFF);
+        }
         break;
 
     case chip::DeviceLayer::DeviceEventType::kFabricRemoved: {
@@ -147,9 +153,10 @@ static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
             chip::CommissioningWindowManager  &commissionMgr = chip::Server::GetInstance().GetCommissioningWindowManager();
             constexpr auto kTimeoutSeconds = chip::System::Clock::Seconds16(k_timeout_seconds);
             if (!commissionMgr.IsCommissioningWindowOpen()) {
-                // After removing last fabric, re-open commissioning window via DNS-SD
+                // After removing last fabric, re-open commissioning window. Include BLE, so
+                // controllers that are not on the device's old Thread network can find it.
                 CHIP_ERROR err = commissionMgr.OpenBasicCommissioningWindow(kTimeoutSeconds,
-                                                                            chip::CommissioningWindowAdvertisement::kDnssdOnly);
+                                                                            chip::CommissioningWindowAdvertisement::kAllSupported);
                 if (err != CHIP_NO_ERROR) {
                     ESP_LOGE(TAG, "Failed to open commissioning window, err:%" CHIP_ERROR_FORMAT, err.Format());
                 }
@@ -200,12 +207,21 @@ static esp_err_t app_identification_cb(identification::callback_type_t type, uin
         status_led_stop_identify();
         break;
 
-    case identification::callback_type_t::EFFECT:
+    case identification::callback_type_t::EFFECT: {
         // TriggerEffect command - effect_id specifies which effect.
-        // All effects currently map to the basic identify blink.
-        ESP_LOGI(TAG, "Identify EFFECT %u variant %u - using default blink", effect_id, effect_variant);
-        status_led_start_identify();
+        // The SDK sends no STOP after an effect, so it is timed here.
+        using chip::app::Clusters::Identify::EffectIdentifierEnum;
+        auto effect = static_cast<EffectIdentifierEnum>(effect_id);
+        if (effect == EffectIdentifierEnum::kFinishEffect || effect == EffectIdentifierEnum::kStopEffect) {
+            ESP_LOGI(TAG, "Identify EFFECT %u - stopping", effect_id);
+            status_led_stop_identify();
+        } else {
+            // All effects currently map to the basic identify blink.
+            ESP_LOGI(TAG, "Identify EFFECT %u variant %u - using default blink", effect_id, effect_variant);
+            status_led_start_effect(k_identify_effect_ms);
+        }
         break;
+    }
 
     default:
         ESP_LOGW(TAG, "Unknown identification callback type: %u", type);
@@ -232,29 +248,71 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
     return err;
 }
 
+// Initialize the ESP NVS layer. Without it the Matter node cannot be created
+// and the device would reboot forever, so storage that cannot be used as it
+// is gets erased. That loses the pairing, but the device can be paired again.
+static void init_nvs()
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGE(TAG, "NVS unusable (%s), erasing it. The device must be paired again", esp_err_to_name(err));
+        err = nvs_flash_erase();
+        if (err == ESP_OK) {
+            err = nvs_flash_init();
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize NVS: %s", esp_err_to_name(err));
+    }
+}
+
+// Keep a newly installed OTA image. Until this runs, any reset makes the
+// bootloader go back to the previous image.
+static void confirm_ota_image()
+{
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+        state != ESP_OTA_IMG_PENDING_VERIFY) {
+        return; // Not the first boot after an OTA
+    }
+
+    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "New firmware confirmed");
+    } else {
+        ESP_LOGE(TAG, "Failed to confirm new firmware: %s", esp_err_to_name(err));
+    }
+}
+
+// The device stays useful without any one of its subsystems, so a failure is
+// reported and boot continues. thermal_init() locks the relay off itself.
+static void log_if_failed(const char *what, esp_err_t err)
+{
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "%s failed: %s", what, esp_err_to_name(err));
+    }
+}
+
 extern "C" void app_main()
 {
     esp_err_t err = ESP_OK;
 
-    // Initialize the ESP NVS layer
-    nvs_flash_init();
+    init_nvs();
 
     // Initialize status LED
-    status_led_init();
+    log_if_failed("status_led_init", status_led_init());
 
     MEMORY_PROFILER_DUMP_HEAP_STAT("Bootup");
 
     // Initialize subsystems. Order matters for safety:
     // relay first so the GPIO is in known-safe state before anything else.
     // thermal second so overtemp protection is active as early as possible.
-    // switch_input and button last for user-facing inputs.
-    relay_init();
-    thermal_init();
-    switch_input_init();
+    // switch_input and button last for external inputs.
+    log_if_failed("relay_init", relay_init());
+    log_if_failed("thermal_init", thermal_init());
+    log_if_failed("switch_input_init", switch_input_init());
     shelly_button_handle_t button_handle = button_init();
-    app_reset_button_register(button_handle);
-
-    app_driver_init();
+    log_if_failed("app_reset_button_register", app_reset_button_register(button_handle));
 
     // Create a Matter node and add the mandatory Root Node device type on endpoint 0
     node::config_t node_config;
@@ -265,55 +323,12 @@ extern "C" void app_main()
 
     MEMORY_PROFILER_DUMP_HEAP_STAT("node created");
 
-    // Create the On/Off Light device type. This is connected to the Shelly's Relay
-    on_off_light::config_t light_config;
-    light_config.on_off.on_off = DEFAULT_POWER;
-
-    // endpoint handles can be used to add/modify clusters.
-    endpoint_t *on_off_endpoint = on_off_light::create(node, &light_config, ENDPOINT_FLAG_NONE, nullptr);
-    ABORT_APP_ON_FAILURE(on_off_endpoint != nullptr, ESP_LOGE(TAG, "Failed to create on_off_endpoint"));
-
-    light_endpoint_id = endpoint::get_id(on_off_endpoint);
-    ESP_LOGI(TAG, "Light created with endpoint_id %d", light_endpoint_id);
-
-    // Create the On/Off Light Switch device type. This is connected to the Shelly's SW Input
-    on_off_light_switch::config_t switch_config;
-    endpoint_t *switch_endpoint = on_off_light_switch::create(node, &switch_config, ENDPOINT_FLAG_NONE, nullptr);
-    ABORT_APP_ON_FAILURE(switch_endpoint != nullptr, ESP_LOGE(TAG, "Failed to create switch_endpoint"));
-
-    switch_endpoint_id = endpoint::get_id(switch_endpoint);
-    ESP_LOGI(TAG, "Switch created with endpoint_id %d", switch_endpoint_id);
-
-    // Temperature Sensor endpoint exposes the die temperature the thermal
-    // monitor already polls. Starts null until the first reading; min/max
-    // match the 20-100°C range the sensor is configured for in thermal.cpp.
-    temperature_sensor::config_t temp_sensor_config;
-    temp_sensor_config.temperature_measurement.measured_value = nullable<int16_t>();
-    temp_sensor_config.temperature_measurement.min_measured_value = 2000;
-    temp_sensor_config.temperature_measurement.max_measured_value = 10000;
-
-    endpoint_t *temp_endpoint = temperature_sensor::create(node, &temp_sensor_config, ENDPOINT_FLAG_NONE, nullptr);
-    ABORT_APP_ON_FAILURE(temp_endpoint != nullptr, ESP_LOGE(TAG, "Failed to create temperature_sensor endpoint"));
-
-    temperature_endpoint_id = endpoint::get_id(temp_endpoint);
-    ESP_LOGI(TAG, "Temperature sensor created with endpoint_id %d", temperature_endpoint_id);
-
-    // Contact Sensor mirrors the wall toggle position on GPIO10, which
-    // detached mode otherwise hides from controllers. Created last so
-    // existing endpoint ids stay stable for devices upgrading over OTA.
-    // Seed the initial state from the current position.
-    contact_sensor::config_t contact_config;
-    contact_config.boolean_state.state_value = switch_input_read_state();
-    endpoint_t *contact_endpoint = contact_sensor::create(node, &contact_config, ENDPOINT_FLAG_NONE, nullptr);
-    ABORT_APP_ON_FAILURE(contact_endpoint != nullptr, ESP_LOGE(TAG, "Failed to create contact_sensor endpoint"));
-
-    contact_sensor_endpoint_id = endpoint::get_id(contact_endpoint);
-    ESP_LOGI(TAG, "Contact sensor created with endpoint_id %d", contact_sensor_endpoint_id);
+    variant_create_endpoints(node);
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD && CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION
     // Enable secondary network interface
     secondary_network_interface::config_t secondary_network_interface_config;
-    endpoint = endpoint::secondary_network_interface::create(node, &secondary_network_interface_config, ENDPOINT_FLAG_NONE, nullptr);
+    endpoint_t *endpoint = endpoint::secondary_network_interface::create(node, &secondary_network_interface_config, ENDPOINT_FLAG_NONE, nullptr);
     ABORT_APP_ON_FAILURE(endpoint != nullptr, ESP_LOGE(TAG, "Failed to create secondary network interface endpoint"));
 #endif
 
@@ -327,27 +342,13 @@ extern "C" void app_main()
     set_openthread_platform_config(&config);
 #endif
 
-#ifdef CONFIG_ENABLE_SET_CERT_DECLARATION_API
-    auto * dac_provider = get_dac_provider();
-#ifdef CONFIG_SEC_CERT_DAC_PROVIDER
-    static_cast<ESP32SecureCertDACProvider *>(dac_provider)->SetCertificationDeclaration(cdSpan);
-#elif defined(CONFIG_FACTORY_PARTITION_DAC_PROVIDER)
-    static_cast<ESP32FactoryDataProvider *>(dac_provider)->SetCertificationDeclaration(cdSpan);
-#endif
-#endif // CONFIG_ENABLE_SET_CERT_DECLARATION_API
-
     // Matter start
     err = esp_matter::start(app_event_cb);
     ABORT_APP_ON_FAILURE(err == ESP_OK, ESP_LOGE(TAG, "Failed to start Matter, err:%d", err));
 
     MEMORY_PROFILER_DUMP_HEAP_STAT("matter started");
 
-    // Starting driver with default values
-    app_driver_light_set_defaults(light_endpoint_id);
-
-    // Publish the actual switch position; the code-driven Boolean State
-    // cluster needs an explicit setter call (the config seed doesn't reach it).
-    switch_input_report();
+    log_if_failed("variant_matter_started", variant_matter_started());
 
 #if CONFIG_ENABLE_ENCRYPTED_OTA
     err = esp_matter_ota_requestor_encrypted_init(s_decryption_key, s_decryption_key_len);
@@ -364,6 +365,9 @@ extern "C" void app_main()
 #endif
     esp_matter::console::init();
 #endif
+
+    vTaskDelay(pdMS_TO_TICKS(k_ota_confirm_delay_ms));
+    confirm_ota_image();
 
     while (true) {
         MEMORY_PROFILER_DUMP_HEAP_STAT("Idle");

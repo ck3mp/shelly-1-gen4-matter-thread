@@ -18,36 +18,21 @@
 
 #pragma once
 
-#include <esp_err.h>
-#include <stdbool.h>
+#include <esp_matter.h>
 
-// Door-position contact sensor on the Shelly 1 Gen4 SW terminal (GPIO10).
-//
-// In the opener variant the SW terminal is a reed/limit switch reporting
-// door state, NOT a wall toggle. On any edge it debounces (50ms) and
-// updates the Matter Boolean State cluster's StateValue on the contact
-// sensor endpoint.
+// Matter Contact Sensor that reports the position of the SW terminal input.
 //
 // StateValue semantics (Matter): true = CLOSED (contact present),
-// false = OPEN. The level->state mapping is set by CONTACT_OPEN_IS_HIGH
-// in app_priv.h (default suits a normally open reed).
-//
-// HARDWARE NOTE: The Shelly 1 Gen4 PCB has an external pull resistor on
-// GPIO10. Do not enable the internal pullup or pulldown — internal pulls
-// fight the external circuit and prevent the ISR from firing. See
-// contact_sensor.cpp for details.
+// false = OPEN. CONTACT_CLOSED_LEVEL in app_priv.h sets which level of the
+// input counts as closed.
 
-// Initialize the contact sensor input. Configures GPIO10 as an
-// interrupt-driven input and starts the debounce task. Must be called
-// before contact_sensor_read_state(). Returns ESP_OK on success.
-esp_err_t contact_sensor_init(void);
+// Create the Contact Sensor endpoint, seeded with the current position.
+// Must be called after switch_input_init().
+void contact_sensor_create_endpoint(esp_matter::node_t *node);
 
-// Read the current contact state as the Matter StateValue
-// (true = closed, false = open), applying CONTACT_OPEN_IS_HIGH. Used to
-// seed the endpoint's initial value at boot.
-bool contact_sensor_read_state(void);
-
-// Push the current contact state to the Boolean State cluster. Called on
-// each debounced edge, and once after Matter starts to publish the boot
-// state. Takes the CHIP stack lock internally.
+// Push the current position to the Boolean State cluster. Called on each
+// debounced change, and once after Matter starts to publish the position at
+// boot: the code-driven cluster needs an explicit setter call, the config
+// seed does not reach it. Does nothing before Matter has started. Waits for
+// the CHIP stack lock.
 void contact_sensor_report(void);

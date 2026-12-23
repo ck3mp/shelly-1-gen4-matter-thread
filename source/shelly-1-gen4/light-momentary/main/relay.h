@@ -21,7 +21,7 @@
 #include <esp_err.h>
 #include <stdbool.h>
 
-// Relay control for the Shelly 1 Gen4 mains-switching relay (GPIO5).
+// Relay control for the mains-switching relay (RELAY_GPIO in board.h).
 //
 // This module owns the relay GPIO and is the single point of relay
 // control in the firmware. All relay state changes from Matter
@@ -75,8 +75,8 @@
 // Reviewers should reject pull requests that weaken these guarantees
 // without explicit discussion of the safety implications.
 
-// Initialize the relay subsystem. Configures GPIO5 as an output, drives
-// it LOW, and registers a handler that drives it LOW again on
+// Initialize the relay subsystem. Configures the relay pin as an output,
+// drives it LOW, and registers a handler that drives it LOW again on
 // esp_restart(). Must be called once during boot, before any other
 // relay-related code runs.
 //

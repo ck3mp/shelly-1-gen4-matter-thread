@@ -17,18 +17,14 @@
 // button.cpp
 
 #include "button.h"
-#include "app_priv.h"
+#include "app_driver.h"
+#include "board.h"
 
 #include <esp_log.h>
-#include <driver/gpio.h>
 #include <button_gpio.h>
 #include <iot_button.h>
 
 static const char *TAG = "button";
-
-// Shelly 1 Gen4 onboard button is on GPIO4, active low.
-#define BUTTON_GPIO         GPIO_NUM_4
-#define BUTTON_ACTIVE_LEVEL 0
 
 // How long to hold the button for a factory reset, as documented in
 // docs/FLASHING.md. Set here and not with CONFIG_BUTTON_LONG_PRESS_TIME_MS,
@@ -39,8 +35,8 @@ static const char *TAG = "button";
 // Runs on the esp_timer task, so it must not block.
 static void button_toggle_cb(void *arg, void *data)
 {
-    ESP_LOGI(TAG, "Toggle button pressed");
-    app_driver_light_toggle();
+    ESP_LOGI(TAG, "Button pressed");
+    app_driver_relay_toggle();
 }
 
 shelly_button_handle_t button_init(void)

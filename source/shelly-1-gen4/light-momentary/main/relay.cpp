@@ -17,6 +17,7 @@
 // relay.cpp
 
 #include "relay.h"
+#include "board.h"
 #include "thermal.h"
 
 #include <esp_log.h>
@@ -32,10 +33,6 @@
 //   - relay_set(false) is always allowed. Do not gate it.
 
 static const char *TAG = "relay";
-
-// Shelly 1 Gen4 mains-switching relay is on GPIO5, active high.
-// HIGH = energized, LOW = de-energized.
-#define RELAY_GPIO  GPIO_NUM_5
 
 // Makes the lockout check and the GPIO write in relay_set() one step.
 // Without it, a turn-on that passed the check could still drive the relay

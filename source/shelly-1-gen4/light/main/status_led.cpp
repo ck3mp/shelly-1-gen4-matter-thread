@@ -17,6 +17,7 @@
 // status_led.cpp
 
 #include "status_led.h"
+#include "board.h"
 
 #include <esp_log.h>
 #include <driver/gpio.h>
@@ -24,10 +25,6 @@
 #include <freertos/task.h>
 
 static const char *TAG = "status_led";
-
-#define STATUS_LED_GPIO     GPIO_NUM_15
-#define LED_ON_LEVEL        0   // Active-low: pin LOW = LED ON
-#define LED_OFF_LEVEL       1   // Active-low: pin HIGH = LED OFF
 
 // What the LED has been asked to show. Written from the Matter and thermal
 // tasks and read by the LED task, always under led_lock.

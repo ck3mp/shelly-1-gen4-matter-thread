@@ -17,6 +17,7 @@
 // thermal.cpp
 
 #include "thermal.h"
+#include "app_driver.h"
 #include "relay.h"
 #include "status_led.h"
 
@@ -33,14 +34,6 @@
 using namespace chip::app::Clusters;
 using namespace esp_matter;
 using chip::DeviceLayer::PlatformMgr;
-
-// Defined in app_main.cpp. Used to know which Matter endpoint's OnOff
-// attribute to update on thermal fault.
-extern uint16_t light_endpoint_id;
-
-// Defined in app_main.cpp. The Temperature Sensor endpoint that publishes
-// the die temperature readings.
-extern uint16_t temperature_endpoint_id;
 
 static const char *TAG = "thermal";
 
@@ -146,7 +139,7 @@ static void check_read_failure(esp_err_t err)
 static void report_off_work(intptr_t arg)
 {
     esp_matter_attr_val_t val = esp_matter_bool(false);
-    attribute::update(light_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val);
+    attribute::update(relay_endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id, &val);
 }
 
 static void report_temperature_work(intptr_t centi)
@@ -156,7 +149,7 @@ static void report_temperature_work(intptr_t centi)
                       TemperatureMeasurement::Attributes::MeasuredValue::Id, &val);
 }
 
-// Tell connected ecosystems that a fault turned the light off. If the work
+// Tell connected ecosystems that a fault turned the relay off. If the work
 // cannot be queued, it stays pending and the next poll tries again.
 static void report_relay_off(void)
 {
@@ -238,7 +231,7 @@ static esp_err_t start_monitor(void)
     }
 
     // Take the first reading here, so a healthy sensor has already cleared
-    // sensor_fault when Matter restores the light's power-on state.
+    // sensor_fault when Matter restores the relay's power-on state.
     thermal_check();
     if (sensor_fault) {
         ESP_LOGW(TAG, "No temperature reading yet, relay locked off until there is one");

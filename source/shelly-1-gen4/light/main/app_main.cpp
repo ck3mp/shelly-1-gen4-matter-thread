@@ -30,7 +30,7 @@
 #include <common_macros.h>
 #include <log_heap_numbers.h>
 
-#include <app_priv.h>
+#include <app_driver.h>
 #include <app_reset.h>
 #include <status_led.h>
 #include <button.h>
@@ -38,15 +38,29 @@
 #include <switch_input.h>
 #include <relay.h>
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
+#include <esp_openthread_types.h>
 #include <platform/ESP32/OpenthreadLauncher.h>
+
+#define ESP_OPENTHREAD_DEFAULT_RADIO_CONFIG()                                           \
+    {                                                                                   \
+        .radio_mode = RADIO_MODE_NATIVE,                                                \
+    }
+
+#define ESP_OPENTHREAD_DEFAULT_HOST_CONFIG()                                            \
+    {                                                                                   \
+        .host_connection_mode = HOST_CONNECTION_MODE_NONE,                              \
+    }
+
+#define ESP_OPENTHREAD_DEFAULT_PORT_CONFIG()                                            \
+    {                                                                                   \
+        .storage_partition_name = "nvs", .netif_queue_size = 10, .task_queue_size = 10, \
+    }
 #endif
 
 #include <app/server/CommissioningWindowManager.h>
 #include <app/server/Server.h>
 
 static const char *TAG = "app_main";
-uint16_t light_endpoint_id = 0;
-uint16_t temperature_endpoint_id = 0;
 
 using namespace esp_matter;
 using namespace esp_matter::attribute;
@@ -293,7 +307,7 @@ extern "C" void app_main()
     // Initialize subsystems. Order matters for safety:
     // relay first so the GPIO is in known-safe state before anything else.
     // thermal second so overtemp protection is active as early as possible.
-    // switch_input and button last for user-facing inputs.
+    // switch_input and button last for external inputs.
     log_if_failed("relay_init", relay_init());
     log_if_failed("thermal_init", thermal_init());
     log_if_failed("switch_input_init", switch_input_init());
@@ -309,34 +323,12 @@ extern "C" void app_main()
 
     MEMORY_PROFILER_DUMP_HEAP_STAT("node created");
 
-    on_off_light::config_t light_config;
-    light_config.on_off.on_off = DEFAULT_POWER;
-
-    // endpoint handles can be used to add/modify clusters.
-    endpoint_t *endpoint = on_off_light::create(node, &light_config, ENDPOINT_FLAG_NONE, nullptr);
-    ABORT_APP_ON_FAILURE(endpoint != nullptr, ESP_LOGE(TAG, "Failed to create on_off_light endpoint"));
-
-    light_endpoint_id = endpoint::get_id(endpoint);
-    ESP_LOGI(TAG, "Light created with endpoint_id %d", light_endpoint_id);
-
-    // Temperature Sensor endpoint exposes the die temperature the thermal
-    // monitor already polls. Starts null until the first reading; min/max
-    // are the -40 to 125°C the ESP32-C6 sensor driver can report.
-    temperature_sensor::config_t temp_sensor_config;
-    temp_sensor_config.temperature_measurement.measured_value = nullable<int16_t>();
-    temp_sensor_config.temperature_measurement.min_measured_value = -4000;
-    temp_sensor_config.temperature_measurement.max_measured_value = 12500;
-
-    endpoint = temperature_sensor::create(node, &temp_sensor_config, ENDPOINT_FLAG_NONE, nullptr);
-    ABORT_APP_ON_FAILURE(endpoint != nullptr, ESP_LOGE(TAG, "Failed to create temperature_sensor endpoint"));
-
-    temperature_endpoint_id = endpoint::get_id(endpoint);
-    ESP_LOGI(TAG, "Temperature sensor created with endpoint_id %d", temperature_endpoint_id);
+    variant_create_endpoints(node);
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD && CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION
     // Enable secondary network interface
     secondary_network_interface::config_t secondary_network_interface_config;
-    endpoint = endpoint::secondary_network_interface::create(node, &secondary_network_interface_config, ENDPOINT_FLAG_NONE, nullptr);
+    endpoint_t *endpoint = endpoint::secondary_network_interface::create(node, &secondary_network_interface_config, ENDPOINT_FLAG_NONE, nullptr);
     ABORT_APP_ON_FAILURE(endpoint != nullptr, ESP_LOGE(TAG, "Failed to create secondary network interface endpoint"));
 #endif
 
@@ -356,8 +348,7 @@ extern "C" void app_main()
 
     MEMORY_PROFILER_DUMP_HEAP_STAT("matter started");
 
-    // Starting driver with default values
-    log_if_failed("app_driver_light_set_defaults", app_driver_light_set_defaults(light_endpoint_id));
+    log_if_failed("variant_matter_started", variant_matter_started());
 
 #if CONFIG_ENABLE_ENCRYPTED_OTA
     err = esp_matter_ota_requestor_encrypted_init(s_decryption_key, s_decryption_key_len);

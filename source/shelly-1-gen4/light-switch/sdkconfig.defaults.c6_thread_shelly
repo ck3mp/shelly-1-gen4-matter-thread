@@ -43,17 +43,29 @@ CONFIG_ENABLE_EXTENDED_DISCOVERY=y
 # Enable OTA Requestor
 CONFIG_ENABLE_OTA_REQUESTOR=y
 
+# Go back to the previous image if a new one resets before app_main confirms
+# it. Needs the bootloader from this build: a Matter OTA does not replace the
+# bootloader, so a device only gets this from a UART or web UI install.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Reset the chip if a watched task stops responding, instead of only logging
+# it. The thermal monitor (thermal.cpp) is the task this is for. The idle task
+# is not watched, so a long burst of work elsewhere cannot cause a reset.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+
 # Disable STA for ESP32C6
 CONFIG_ENABLE_WIFI_STATION=n
 
-# Button
+# Button. The factory reset hold time is set in button.cpp, because
+# CONFIG_BUTTON_LONG_PRESS_TIME_MS does not accept more than 5000.
 CONFIG_BUTTON_PERIOD_TIME_MS=20
-CONFIG_BUTTON_LONG_PRESS_TIME_MS=10000
 
-# Enable chip shell
-CONFIG_ENABLE_CHIP_SHELL=y
+# The CHIP shell gives anyone with access to the UART pins factory reset and
+# attribute commands. Off for releases; enable it with menuconfig to debug.
+CONFIG_ENABLE_CHIP_SHELL=n
 
-# Shelly 1 Gen4 Settings
+# Board and variant settings
 
 # Endpoint count
 CONFIG_ESP_MATTER_MAX_DYNAMIC_ENDPOINT_COUNT=5
@@ -66,8 +78,7 @@ CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
 # String "v0.1.2" set via CHIPProjectConfig.h
 CONFIG_DEFAULT_DEVICE_HARDWARE_VERSION=0
 
-# Hardware version (numeric; matches Shelly PCB rev v0.1.2)
-# String "v0.1.2" set via CHIPProjectConfig.h
+# Product name, software version and hardware version string
 CONFIG_CHIP_PROJECT_CONFIG="main/CHIPProjectConfig.h"
 
 # Device Identification Options

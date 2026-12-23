@@ -1,9 +1,6 @@
 //
 // Copyright 2026 AUTOMATOUS.IO
 //
-// Detached relay support (the SW input drives a Matter binding instead of the
-// local relay) contributed by Tomas McGuinness (https://github.com/tomasmcguinness).
-//
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -20,46 +17,52 @@
 // switch_input.cpp
 
 #include "switch_input.h"
-
-#include <app_priv.h>
+#include "app_driver.h"
+#include "app_priv.h"
+#include "board.h"
 
 #include <esp_log.h>
-#include <esp_matter.h>
 #include <driver/gpio.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
 
-// BooleanState StateValue is read-only / internally managed, so it must be
-// updated via the cluster setter, not attribute::update().
-#include <clusters/boolean_state/integration.h>
-
-using namespace chip::app::Clusters;
-using namespace esp_matter;
-
 static const char *TAG = "switch_input";
 
-// Defined in app_main.cpp. Used to know which Matter endpoint's OnOff
-// attribute to toggle when the switch input fires.
-extern uint16_t switch_endpoint_id;
-
-// Defined in app_main.cpp. The endpoint whose Boolean State StateValue
-// attribute mirrors the wall toggle position. Zero until the endpoint is
-// created; edges before then still send the toggle but skip the report.
-extern uint16_t contact_sensor_endpoint_id;
-
-// Shelly 1 Mini Gen4 wall switch input.
-//
 // HARDWARE NOTE: GPIO_PULLUP_DISABLE and GPIO_PULLDOWN_DISABLE are
-// required. The SW terminal is routed to GPIO12 (the ESP32-C6 USB D- pin),
-// and the external circuit fully defines the level. Enabling
-// either internal pull will fight the external circuit and prevent the
+// required. The external circuit on the Shelly PCB defines the level of
+// this pin. Enabling either internal pull will fight it and prevent the
 // ISR from firing. Do not "fix" this by adding a pull.
-#define SWITCH_INPUT_GPIO   GPIO_NUM_12
-#define DEBOUNCE_MS         50
+
 #define QUEUE_DEPTH         10
 #define TASK_STACK_SIZE     4096
 #define TASK_PRIORITY       10
+
+// An edge alone does not say that the input changed: contacts bounce, and
+// noise on the wiring causes edges too. Each edge instead starts a polling
+// pass that tracks the debounced level, and only a change of that level is
+// passed on.
+//
+// A new level is accepted once enough samples in a row agree. One sample
+// at the old level starts the count again. app_priv.h sets how many:
+// SWITCH_HIGH_SAMPLES to accept HIGH, SWITCH_LOW_SAMPLES to accept LOW.
+// With N samples, pulses up to (N - 1) * 10ms are always rejected as noise
+// and a level held for more than N * 10ms always counts.
+//
+// Polling stops once the input has held one level for STABLE_SAMPLES.
+// MAX_POLL_SAMPLES caps a pass so a noisy input cannot keep the task
+// polling forever; any later edge starts a new pass.
+#define SAMPLE_MS               10
+#define STABLE_SAMPLES          5
+#define MAX_POLL_SAMPLES        (2000 / SAMPLE_MS)
+
+// At least one tick, whatever CONFIG_FREERTOS_HZ is set to.
+#define SAMPLE_TICKS            ((pdMS_TO_TICKS(SAMPLE_MS) > 0) ? pdMS_TO_TICKS(SAMPLE_MS) : 1)
+
+// Debounced level of the input. Written only by switch_input_init() before
+// the task starts, and by the task after that. Seeded at init, so the
+// position of the switch at boot does not count as a change.
+static volatile int stable_level = 0;
 
 // ISR-to-task communication queue. Written by the ISR (FromISR),
 // read by the task. File-static so the ISR can reach it.
@@ -71,32 +74,40 @@ static void IRAM_ATTR switch_input_isr(void *arg)
     xQueueSendFromISR(switch_evt_queue, &gpio_num, nullptr);
 }
 
-bool switch_input_read_state(void)
+// Run one debounce pass after an edge. Reports each confirmed level change,
+// in either direction.
+static void poll_pass(void)
 {
-    // Map the raw GPIO level to the Matter StateValue (true = toggle on).
-    int level = gpio_get_level(SWITCH_INPUT_GPIO);
-    return (level == (SWITCH_ON_IS_HIGH ? 1 : 0));
-}
+    uint32_t io_num;
 
-void switch_input_report(void)
-{
-    // The endpoint may not exist yet during early boot edges.
-    if (contact_sensor_endpoint_id == 0) {
-        return;
+    // Drain now, not after polling. Edges that arrive while this pass
+    // runs stay queued and trigger one more pass, so a change that lands
+    // just after the final sample is never lost.
+    while (xQueueReceive(switch_evt_queue, &io_num, 0) == pdTRUE) {}
+
+    int differing = 0;
+    int stable = 0;
+
+    for (int i = 0; i < MAX_POLL_SAMPLES && stable < STABLE_SAMPLES; i++) {
+        vTaskDelay(SAMPLE_TICKS);
+        int level = gpio_get_level(SWITCH_INPUT_GPIO);
+
+        if (level == stable_level) {
+            differing = 0;
+            stable++;
+            continue;
+        }
+
+        stable = 0;
+        if (++differing < (level ? SWITCH_HIGH_SAMPLES : SWITCH_LOW_SAMPLES)) {
+            continue;
+        }
+
+        differing = 0;
+        stable_level = level;
+        ESP_LOGI(TAG, "Switch input is now %s", level ? "HIGH" : "LOW");
+        variant_switch_changed(level);
     }
-
-    bool state_value = switch_input_read_state();
-
-    // Runs outside the Matter task, so take the CHIP stack lock.
-    // SetStateValue() updates the attribute and emits the report.
-    esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-    auto *cluster = chip::app::Clusters::BooleanState::FindClusterOnEndpoint(contact_sensor_endpoint_id);
-    if (cluster == nullptr) {
-        ESP_LOGE(TAG, "BooleanState cluster not found on endpoint %u", contact_sensor_endpoint_id);
-        return;
-    }
-    cluster->SetStateValue(state_value);
-    ESP_LOGI(TAG, "Switch position updated: %s", state_value ? "ON" : "OFF");
 }
 
 static void switch_input_task(void *arg)
@@ -104,44 +115,16 @@ static void switch_input_task(void *arg)
     while (true) {
         uint32_t io_num;
         if (xQueueReceive(switch_evt_queue, &io_num, portMAX_DELAY)) {
-            // 50ms debounce
-            vTaskDelay(pdMS_TO_TICKS(50));
-
-            // Drain any additional events during debounce
-            while (xQueueReceive(switch_evt_queue, &io_num, 0) == pdTRUE) {}
-
-            ESP_LOGI(TAG, "SW input changed. Sending Toggle command");
-            client::request_handle_t req_handle;
-            req_handle.type = esp_matter::client::INVOKE_CMD;
-            req_handle.command_path.mClusterId = OnOff::Id;
-            req_handle.command_path.mCommandId = OnOff::Commands::Toggle::Id;
-
-            // Scoped so the stack lock releases before the report takes
-            // its own below.
-            {
-                lock::ScopedChipStackLock lock(portMAX_DELAY);
-                client::cluster_update(switch_endpoint_id, &req_handle);
-            }
-
-            ESP_LOGI(TAG, "Switch input toggled");
-
-            switch_input_report();
+            poll_pass();
         }
     }
 }
 
 esp_err_t switch_input_init(void)
 {
-    // Create the ISR-to-task communication queue and the task that
-    // services it. The task must exist before the ISR can fire
-    // (otherwise events queue up with no consumer), so we create them
-    // in this order.
-    switch_evt_queue = xQueueCreate(QUEUE_DEPTH, sizeof(uint32_t));
-    xTaskCreate(switch_input_task, "switch_input", TASK_STACK_SIZE,
-                nullptr, TASK_PRIORITY, nullptr);
-
-    // Configure GPIO12 as edge-interrupt input. See HARDWARE NOTE above
-    // for why both internal pulls are disabled.
+    // Configure the pin as edge-interrupt input. See HARDWARE NOTE above
+    // for why both internal pulls are disabled. Configured before the
+    // task starts so the starting level can be seeded from it.
     gpio_config_t switch_cfg = {
         .pin_bit_mask = (1ULL << SWITCH_INPUT_GPIO),
         .mode = GPIO_MODE_INPUT,
@@ -149,23 +132,58 @@ esp_err_t switch_input_init(void)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_ANYEDGE,
     };
-    gpio_config(&switch_cfg);
+    esp_err_t err = gpio_config(&switch_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure switch GPIO: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    stable_level = gpio_get_level(SWITCH_INPUT_GPIO);
+
+    // Create the ISR-to-task communication queue and the task that
+    // services it. The task must exist before the ISR can fire
+    // (otherwise events queue up with no consumer), so we create them
+    // in this order.
+    switch_evt_queue = xQueueCreate(QUEUE_DEPTH, sizeof(uint32_t));
+    if (switch_evt_queue == nullptr) {
+        ESP_LOGE(TAG, "Failed to create switch queue");
+        return ESP_ERR_NO_MEM;
+    }
+    if (xTaskCreate(switch_input_task, "switch_input", TASK_STACK_SIZE,
+                    nullptr, TASK_PRIORITY, nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create switch task");
+        return ESP_ERR_NO_MEM;
+    }
 
     // Install the GPIO ISR service. ESP_ERR_INVALID_STATE means it was
     // already installed by another module (the Matter stack or
     // iot_button via button.cpp), which is fine — we share a single
     // ISR service across the whole app.
-    esp_err_t isr_err = gpio_install_isr_service(0);
-    if (isr_err != ESP_OK && isr_err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "Failed to install ISR service: %d", isr_err);
+    err = gpio_install_isr_service(0);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "Failed to install ISR service: %s", esp_err_to_name(err));
+        return err;
     }
 
-    esp_err_t handler_err = gpio_isr_handler_add(SWITCH_INPUT_GPIO,
-                                                  switch_input_isr, nullptr);
-    if (handler_err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to add switch ISR handler: %d", handler_err);
+    err = gpio_isr_handler_add(SWITCH_INPUT_GPIO, switch_input_isr, nullptr);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to add switch ISR handler: %s", esp_err_to_name(err));
+        return err;
     }
 
-    ESP_LOGI(TAG, "Switch input initialized on GPIO%d", SWITCH_INPUT_GPIO);
+    ESP_LOGI(TAG, "Switch input initialized on GPIO%d (level %d)",
+             SWITCH_INPUT_GPIO, stable_level);
+
+    // Run one pass now. An edge between reading the level and adding the
+    // handler raised no interrupt, and would leave stable_level wrong until
+    // the next one. Matter has not started, so a change seen here does not
+    // toggle anything.
+    uint32_t gpio_num = SWITCH_INPUT_GPIO;
+    xQueueSend(switch_evt_queue, &gpio_num, 0);
     return ESP_OK;
+}
+
+int switch_input_level(void)
+{
+    return stable_level;
 }

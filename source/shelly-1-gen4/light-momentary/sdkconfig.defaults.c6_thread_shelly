@@ -65,7 +65,7 @@ CONFIG_BUTTON_PERIOD_TIME_MS=20
 # attribute commands. Off for releases; enable it with menuconfig to debug.
 CONFIG_ENABLE_CHIP_SHELL=n
 
-# Shelly 1 Gen4 Settings
+# Board and variant settings
 
 # Endpoint count
 CONFIG_ESP_MATTER_MAX_DYNAMIC_ENDPOINT_COUNT=3

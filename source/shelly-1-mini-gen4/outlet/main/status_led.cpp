@@ -17,6 +17,7 @@
 // status_led.cpp
 
 #include "status_led.h"
+#include "board.h"
 
 #include <esp_log.h>
 #include <driver/gpio.h>
@@ -25,12 +26,35 @@
 
 static const char *TAG = "status_led";
 
-#define STATUS_LED_GPIO     GPIO_NUM_5
-#define LED_ON_LEVEL        0   // Active-low: pin LOW = LED ON
-#define LED_OFF_LEVEL       1   // Active-low: pin HIGH = LED OFF
+// What the LED has been asked to show. Written from the Matter and thermal
+// tasks and read by the LED task, always under led_lock.
+static portMUX_TYPE led_lock = portMUX_INITIALIZER_UNLOCKED;
+static led_state_t base_state = LED_STATE_OFF;
+static bool fault_active = false;
+static bool identify_active = false;
+static bool effect_active = false;
+static TickType_t effect_end = 0;
 
-static volatile led_state_t current_state = LED_STATE_OFF;
-static volatile led_state_t pre_identify_state = LED_STATE_OFF;
+// Pick what to show now. See status_led.h for the order.
+static led_state_t visible_state(void)
+{
+    TickType_t now = xTaskGetTickCount();
+
+    portENTER_CRITICAL(&led_lock);
+    // Signed difference, so this survives the tick counter wrapping.
+    if (effect_active && (int32_t)(now - effect_end) >= 0) {
+        effect_active = false;
+    }
+    led_state_t state = base_state;
+    if (identify_active || effect_active) {
+        state = LED_STATE_IDENTIFY;
+    } else if (fault_active) {
+        state = LED_STATE_FAULT;
+    }
+    portEXIT_CRITICAL(&led_lock);
+
+    return state;
+}
 
 static void status_led_task(void *arg)
 {
@@ -38,7 +62,7 @@ static void status_led_task(void *arg)
     uint32_t period_ms = 100;  // How often the task wakes up
 
     while (true) {
-        led_state_t state = current_state;
+        led_state_t state = visible_state();
         uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
         switch (state) {
@@ -111,31 +135,49 @@ esp_err_t status_led_init(void)
 
 void status_led_set_state(led_state_t state)
 {
-    if (state != current_state) {
-        ESP_LOGI(TAG, "LED state change: %d -> %d", current_state, state);
-        current_state = state;
+    portENTER_CRITICAL(&led_lock);
+    led_state_t previous = base_state;
+    base_state = state;
+    portEXIT_CRITICAL(&led_lock);
+
+    if (state != previous) {
+        ESP_LOGI(TAG, "LED state change: %d -> %d", previous, state);
+    }
+}
+
+void status_led_set_fault(bool active)
+{
+    portENTER_CRITICAL(&led_lock);
+    bool changed = (active != fault_active);
+    fault_active = active;
+    portEXIT_CRITICAL(&led_lock);
+
+    if (changed) {
+        ESP_LOGI(TAG, "LED fault pattern %s", active ? "on" : "off");
     }
 }
 
 void status_led_start_identify(void)
 {
-    // Only save state if we're not already identifying
-    // (prevents losing the original state if Identify is re-triggered)
-    if (current_state != LED_STATE_IDENTIFY) {
-        pre_identify_state = current_state;
-        ESP_LOGI(TAG, "Identify start - saving state %d, entering identify", pre_identify_state);
-    } else {
-        ESP_LOGI(TAG, "Identify already active - extending");
-    }
-    current_state = LED_STATE_IDENTIFY;
+    portENTER_CRITICAL(&led_lock);
+    identify_active = true;
+    portEXIT_CRITICAL(&led_lock);
+}
+
+void status_led_start_effect(uint32_t duration_ms)
+{
+    TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(duration_ms);
+
+    portENTER_CRITICAL(&led_lock);
+    effect_end = end;
+    effect_active = true;
+    portEXIT_CRITICAL(&led_lock);
 }
 
 void status_led_stop_identify(void)
 {
-    if (current_state == LED_STATE_IDENTIFY) {
-        ESP_LOGI(TAG, "Identify stop - restoring state %d", pre_identify_state);
-        current_state = pre_identify_state;
-    } else {
-        ESP_LOGI(TAG, "Identify stop called but not identifying (state=%d)", current_state);
-    }
+    portENTER_CRITICAL(&led_lock);
+    identify_active = false;
+    effect_active = false;
+    portEXIT_CRITICAL(&led_lock);
 }

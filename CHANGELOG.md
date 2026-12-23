@@ -4,6 +4,34 @@ All notable changes to this firmware are recorded here. The format is based on [
 
 Each firmware variant versions independently, and releases are grouped by device and variant below. Switching a device between variants always requires full reset and re-commission, because each variant is a different Matter device type.
 
+## All devices and variants
+
+### [Unreleased]
+
+Safety, input and recovery fixes, the same in every variant on the Shelly 1 Gen4 and the Shelly 1 Mini Gen4.
+
+#### Added
+- OTA rollback. If a new image resets within its first 30 seconds, the bootloader goes back to the previous one. That includes losing power in that time. It needs the bootloader from this release, which only a UART or web UI install writes; a device updated through Matter OTA works as before, without the rollback.
+- Fault pattern on the status LED, 100ms on and 100ms off, while thermal protection holds the relay off.
+
+#### Changed
+- SW terminal input. A change counts once the input has held its new level for about 50ms. Before, any electrical edge counted 50ms later, without checking that the level had changed.
+- Thermal lockout clears below 65°C instead of 75°C, and a temperature hovering around 75°C now trips.
+- The relay stays off while the temperature cannot be read.
+- After the last fabric is removed, the device can be paired over Bluetooth as well as over its old Thread network for 5 minutes. The LED turns off when that window closes.
+- The temperature sensor declares a range of -40 to 125°C instead of 20 to 100°C.
+- The CHIP UART shell is disabled.
+- The source files in `main/` are now the same in every variant, except for `variant.cpp`, `app_priv.h`, `board.h` and `CHIPProjectConfig.h`. See [Building from Source](docs/BUILDING.md#repository-structure).
+
+#### Fixed
+- Short noise pulses on the SW wiring counted as a flip, and contacts that bounced for longer than 50ms could count more than once.
+- Factory reset needed a 1.5 second hold instead of the documented 10 seconds.
+- The thermal cutoff could be held up by a stalled Matter stack. It no longer depends on Matter, and the chip resets if the thermal monitor stops running.
+- Pressing the button or flipping the switch while the device was starting could crash it.
+- The LED kept blinking after an Identify effect.
+- An energized relay stayed on through a software restart until the firmware was running again. This still applies after a crash.
+- The device rebooted forever if its NVS storage could not be used. The storage is now erased, and the device has to be paired again.
+
 ## Shelly 1 Gen4, all variants
 
 ### [2.1.0] - 2026-07-18
@@ -29,31 +57,6 @@ Web UI install, Matter OTA updates, and a stock-aligned partition layout, the sa
 - Distinct Matter Product ID per variant (Light `0x8001`, Light Switch `0x8002`, Opener `0x8003`, Outlet `0x8004`); Matter OTA images can only target the variant it was built for.
 
 ## Shelly 1 Gen4 Light
-
-### [Unreleased]
-
-Safety, input and recovery fixes, the same as on the Light Momentary variant.
-
-#### Added
-- OTA rollback. If a new image resets within its first 30 seconds, the bootloader goes back to the previous one. That includes losing power in that time. It needs the bootloader from this release, which only a UART or web UI install writes; a device updated through Matter OTA works as before, without the rollback.
-- Fault pattern on the status LED, 100ms on and 100ms off, while thermal protection holds the relay off.
-
-#### Changed
-- Wall switch input (GPIO10). A flip counts once the input has held its new level for about 50ms. Before, any electrical edge toggled the light 50ms later, without checking that the switch had moved.
-- Thermal lockout clears below 65°C instead of 75°C, and a temperature hovering around 75°C now trips.
-- The relay stays off while the temperature cannot be read.
-- After the last fabric is removed, the device can be paired over Bluetooth as well as over its old Thread network for 5 minutes. The LED turns off when that window closes.
-- The temperature sensor declares a range of -40 to 125°C instead of 20 to 100°C.
-- The CHIP UART shell is disabled.
-
-#### Fixed
-- Short noise pulses on the switch wiring toggled the light, and contacts that bounced for longer than 50ms could toggle it more than once.
-- Factory reset needed a 1.5 second hold instead of the documented 10 seconds.
-- The thermal cutoff could be held up by a stalled Matter stack. It no longer depends on Matter, and the chip resets if the thermal monitor stops running.
-- Pressing the button or flipping the switch while the device was starting could crash it.
-- The LED kept blinking after an Identify effect.
-- An energized relay stayed on through a software restart until the firmware was running again. This still applies after a crash.
-- The device rebooted forever if its NVS storage could not be used. The storage is now erased, and the device has to be paired again.
 
 ### [1.2.1] - 2026-05-23
 
@@ -109,6 +112,17 @@ First public release. Matter On/Off Light device type with latching relay behavi
 
 ## Shelly 1 Gen4 Opener
 
+### [Unreleased]
+
+Closes two more ways the momentary pulse could leave the relay energized. Also includes everything under [All devices and variants](#all-devices-and-variants).
+
+#### Changed
+- The relay is never energized at power-on. The Matter StartUpOnOff attribute can still be written, but it has no effect on this variant. Before, setting it to on or toggle could trigger the door each time the power came back.
+
+#### Fixed
+- The end of the pulse waited for the Matter stack, so the relay stayed energized for as long as the stack was stalled. The timer now releases the relay directly.
+- If power was lost during a pulse, the relay was energized when it came back and stayed that way.
+
 ### [1.0.1] - 2026-06-22
 
 Closes a fail-open gap in the momentary pulse. No change to normal operation.
@@ -163,29 +177,12 @@ First release of the Light Switch variant, contributed by [Tomas McGuinness](htt
 
 ### [Unreleased]
 
-The Light variant for momentary (push-button) wall switches. Derived from the Light 2.1.0 codebase. The SW input handling is new, and the changes under Changed and Fixed are relative to Light 2.1.0.
+The Light variant for momentary (push-button) wall switches. Derived from the Light 2.1.0 codebase. It includes everything under [All devices and variants](#all-devices-and-variants); only the SW input handling differs from the Light variant.
 
 #### Added
 - Momentary SW input (GPIO10). Each push toggles the relay once, on press, and the release is ignored, matching the stock Shelly "Momentary" input mode. Each edge starts a polling debounce at 10ms per sample: a press is accepted after three samples in a row agree and a release after five, so contacts that bounce as they open do not count as a second push. The idle level is read at boot, so a button held during power-up does not toggle the relay.
 - Three-endpoint Matter composition, as on the Light variant: an On/Off Light for the relay, a Temperature Sensor, and the Root Node.
 - Distinct Matter Product ID (`0x8007`), so a Matter OTA image can only target this device and variant. Product name `Shelly 1 Gen4 MoT Momentary`.
-- OTA rollback. If a new image resets within its first 30 seconds, the bootloader goes back to the previous one. That includes losing power in that time.
-- Fault pattern on the status LED, 100ms on and 100ms off, while thermal protection holds the relay off.
-
-#### Changed
-- Thermal lockout clears below 65°C instead of 75°C, and a temperature hovering around 75°C now trips.
-- The relay stays off while the temperature cannot be read.
-- After the last fabric is removed, the device can be paired over Bluetooth as well as over its old Thread network for 5 minutes. The LED turns off when that window closes.
-- The temperature sensor declares a range of -40 to 125°C instead of 20 to 100°C.
-- The CHIP UART shell is disabled.
-
-#### Fixed
-- Factory reset needed a 1.5 second hold instead of the documented 10 seconds.
-- The thermal cutoff could be held up by a stalled Matter stack. It no longer depends on Matter, and the chip resets if the thermal monitor stops running.
-- Pressing a button while the device was starting could crash it.
-- The LED kept blinking after an Identify effect.
-- An energized relay stayed on through a software restart until the firmware was running again. This still applies after a crash.
-- The device rebooted forever if its NVS storage could not be used. The storage is now erased, and the device has to be paired again.
 
 ## Shelly 1 Mini Gen4 Outlet
 

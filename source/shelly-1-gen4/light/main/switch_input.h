@@ -20,22 +20,21 @@
 
 #include <esp_err.h>
 
-// Initialize the wall switch input (GPIO10 on Shelly 1 Gen4).
+// Initialize the input on the SW terminal (SWITCH_INPUT_GPIO in board.h).
 //
-// Configures GPIO10 as an interrupt-driven input for a latching wall
-// switch. Each edge starts a short polling debounce, and the Matter OnOff
-// attribute on the light endpoint toggles once the input has held its new
-// level for about 50ms. Flips before Matter has started are ignored.
+// Configures it as an interrupt-driven input. Each edge starts a short
+// polling debounce, and variant_switch_changed() is called on the switch
+// input task each time the debounced level changes. What that does is up
+// to the variant; see variant.cpp.
 //
-// This implements the "Toggle" behavior expected when wiring a standard
-// wall switch to the SW terminal — every flip of the switch toggles the
-// relay state, regardless of switch position. A momentary push button
-// would toggle twice per push; use the light-momentary variant for those.
-//
-// HARDWARE NOTE: The Shelly 1 Gen4 PCB has an external pull resistor
-// on GPIO10. Do not enable the internal pullup or pulldown — internal
-// pulls will fight the external circuit and prevent the ISR from
-// firing. See switch_input.cpp for details.
+// HARDWARE NOTE: The external circuit on the Shelly PCB defines the level
+// of this pin. Do not enable the internal pullup or pulldown — internal
+// pulls will fight the external circuit and prevent the ISR from firing.
+// See switch_input.cpp for details.
 //
 // Returns ESP_OK on success, error code on failure.
 esp_err_t switch_input_init(void);
+
+// The current debounced level, 0 or 1. Valid once switch_input_init() has
+// returned. Safe to call from any task.
+int switch_input_level(void);
